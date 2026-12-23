@@ -15,6 +15,7 @@ from unittest import mock
 import i18n
 import macdate
 import options
+import sample
 import tidy
 import titles
 from rules import PACKS
@@ -154,49 +155,137 @@ class TidyTest(unittest.TestCase):
         options.save(path, options.Options(packs=["학생", "없는 묶음"], words=[["a", "../x"], ["b", "c"]]))
         self.assertEqual(options.load(path), options.Options(packs=["학생"], words=[["b", "c"]]))
 
-    def test_suggest_repeated_words(self):
-        for name in ["통계학_1.pdf", "통계학_2.pdf", "통계학 정리.docx", "IMG_1.jpg"]:
+    def plan_folders(self, names, **settings):
+        for name in names:
             self.write(name)
-        self.assertEqual(tidy.suggest_words(tidy.make_plan(self.root), options.Options()), [("통계학", 3)])
+        plan = tidy.make_plan(self.root, options.Options(**settings))
+        return plan, {m.src.name: m.folder for m in plan.moves}
 
-    def test_suggest_longest_shared_phrase(self):
-        for tail in ["aaa1", "bbb2", "ccc3"]:
-            self.write("Gemini_Generated_Image_%s.png" % tail)
-        found = tidy.suggest_words(tidy.make_plan(self.root), options.Options())
-        self.assertEqual(found, [("gemini_generated_image", 3)])
+    def gemini(self, *tails):
+        return ["Gemini_Generated_Image_%s.png" % t for t in tails]
 
-    def test_shorter_phrase_shown_only_when_it_groups_more(self):
-        for tail in ["a1", "b2", "c3"]:
-            self.write("Gemini_Generated_Image_%s.png" % tail)
+    def test_groups_are_only_offered_until_checked(self):
+        names = self.gemini("a1", "b2", "c3")
+        plan, folders = self.plan_folders(names)
+        self.assertEqual(set(folders.values()), {"사진"})
+        self.assertEqual(plan.groups, [("Gemini_Generated_Image", 3, False)])
+        _, folders = self.plan_folders(names, grouped=["Gemini_Generated_Image"])
+        self.assertEqual(set(folders.values()), {"Gemini_Generated_Image"})
+
+    def test_checked_name_applies_to_a_single_new_file(self):
+        _, folders = self.plan_folders(["gemini_generated_image_zz.png"], grouped=["Gemini_Generated_Image"])
+        self.assertEqual(set(folders.values()), {"Gemini_Generated_Image"})
+
+    def test_two_checked_names_nest(self):
+        names = self.gemini("a1", "b2", "c3") + ["Gemini_chat.txt"]
+        plan, folders = self.plan_folders(names, grouped=["Gemini", "Gemini_Generated_Image"])
+        self.assertEqual(folders["Gemini_chat.txt"], "Gemini")
+        self.assertEqual(folders[names[0]], "Gemini/Gemini_Generated_Image")
+
+    def tidy_twice(self):
+        """두 번 정리: 두 번째는 첫 번째가 만든 폴더 안에 새 폴더를 만듭니다."""
+        chosen = options.Options(grouped=["Gemini", "Gemini_Generated_Image"])
         self.write("Gemini_chat.txt")
-        found = tidy.suggest_words(tidy.make_plan(self.root), options.Options())
-        self.assertEqual(found, [("gemini", 4), ("gemini_generated_image", 3)])
+        self.write("a.jpg")
+        tidy.execute(tidy.make_plan(self.root, chosen))
+        for name in self.gemini("a1") + ["b.jpg"]:
+            self.write(name)
+        tidy.execute(tidy.make_plan(self.root, chosen))
+        self.assertEqual(len(tidy.runs(self.root)), 2)
 
-    def test_nested_folders_and_undo(self):
-        for tail in ["a1", "b2", "c3"]:
-            self.write("Gemini_Generated_Image_%s.png" % tail)
-        self.write("Gemini_chat.txt")
+    def folders_left(self):
+        return sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*") if p.is_dir())
+
+    def test_undo_all_restores_and_removes_nested_folders(self):
+        (self.root / "내 빈 폴더").mkdir()
+        self.tidy_twice()
+        self.write("Gemini/.DS_Store")
+        result = tidy.undo_all(self.root)
+        self.assertEqual((len(result.moved), result.problems), (4, []))
+        self.assertEqual(self.folders_left(), ["내 빈 폴더"])
+        self.assertEqual(sorted(snapshot(self.root)), sorted(["Gemini_chat.txt", "a.jpg", "b.jpg"] + self.gemini("a1")))
+        self.assertEqual(tidy.runs(self.root), [])
+
+    def test_undo_all_keeps_folders_with_other_files_and_existing_folders(self):
+        (self.root / "사진").mkdir()
+        self.tidy_twice()
+        self.write("Gemini/내가 넣은 것.txt")
+        tidy.undo_all(self.root)
+        self.assertEqual(self.folders_left(), ["Gemini", "사진"])
+        self.assertTrue((self.root / "Gemini/내가 넣은 것.txt").is_file())
+
+    def test_undo_all_retry_after_locked_file_cleans_every_folder(self):
+        self.tidy_twice()
+        real = tidy.move_no_overwrite
+
+        def locked(src, dst):
+            if src.name.startswith("Gemini_Generated"):
+                raise PermissionError("사용 중")
+            real(src, dst)
+
+        with mock.patch("tidy.move_no_overwrite", locked):
+            self.assertEqual(len(tidy.undo_all(self.root).problems), 1)
+        self.assertEqual(self.folders_left(), ["Gemini", "Gemini/Gemini_Generated_Image"])
+        self.assertEqual(len(tidy.undo_all(self.root).moved), 1)
+        self.assertEqual(self.folders_left(), [])
+
+    def test_undo_keeps_a_folder_the_user_recreated(self):
+        self.write("a.jpg")
+        tidy.execute(tidy.make_plan(self.root))
+        (self.root / "사진/a.jpg").unlink()
+        (self.root / "사진").rename(self.root / "옛 폴더")  # 옛 폴더가 남아 있어 번호가 다시 쓰이지 않음
+        (self.root / "사진").mkdir()
+        tidy.undo_all(self.root)
+        self.assertTrue((self.root / "사진").is_dir())
+
+    def test_never_removes_folders_outside_the_root(self):
+        outside = self.root.parent / "밖"
+        outside.mkdir()
+        tidy._remove_empty(self.root, [(str(outside), None), (str(self.root), None)])
+        self.assertTrue(outside.is_dir() and self.root.is_dir())
+
+    def test_group_ignores_generic_names_installers_and_words(self):
+        names = ["IMG_%d.jpg" % n for n in (1, 2, 3)] + ["Tool-%d.dmg" % n for n in (1, 2, 3)]
+        names += ["홍길동-%d.pdf" % n for n in (1, 2, 3)]
+        plan, folders = self.plan_folders(names, words=[["홍길동", "내 서류"]])
+        self.assertEqual(plan.groups, [])
+        self.assertEqual(folders["홍길동-1.pdf"], "내 서류")
+        self.assertEqual(folders["Tool-1.dmg"], "설치파일")
+
+    def test_group_matches_decomposed_korean_names(self):
+        names = [unicodedata.normalize("NFD", "통계학 %d주차.pdf" % n) for n in (1, 2, 3)]
+        _, folders = self.plan_folders(names, grouped=["통계학"])
+        self.assertEqual(set(folders.values()), {"통계학"})
+
+    def test_nested_own_word_folder(self):
+        chosen = options.Options(words=[["gemini", "채팅"], ["gemini_generated_image", "채팅/그림"]])
+        self.write("Gemini_Generated_Image_a.png")
         before = snapshot(self.root)
-        plan = tidy.make_plan(self.root)
-        found = tidy.suggest_words(plan, options.Options())
-        nested = tidy.suggest_nested(plan, options.Options(), found)
-        self.assertEqual(nested, [("gemini", "gemini", "gemini_generated_image", 3)])
-        chosen = options.Options(words=[["gemini", "gemini"], ["gemini_generated_image", "gemini/gemini_generated_image"]])
-        self.assertEqual(tidy.execute(tidy.make_plan(self.root, chosen)).problems, [])
-        self.assertTrue((self.root / "gemini/gemini_generated_image/Gemini_Generated_Image_a1.png").is_file())
-        self.assertTrue((self.root / "gemini/Gemini_chat.txt").is_file())
+        tidy.execute(tidy.make_plan(self.root, chosen))
+        self.assertTrue((self.root / "채팅/그림/Gemini_Generated_Image_a.png").is_file())
         tidy.undo(self.root)
         self.assertEqual(snapshot(self.root), before)
-        self.assertFalse((self.root / "gemini").exists())
 
-    def test_nested_offered_under_existing_word(self):
-        for tail in ["a1", "b2", "c3"]:
-            self.write("Gemini_Generated_Image_%s.png" % tail)
-        self.write("Gemini_chat.txt")
-        chosen = options.Options(words=[["gemini", "채팅"]])
-        plan = tidy.make_plan(self.root, chosen)
-        nested = tidy.suggest_nested(plan, chosen, tidy.suggest_words(plan, chosen))
-        self.assertEqual(nested, [("gemini", "채팅", "gemini_generated_image", 3)])
+    def test_group_tree_puts_inner_names_under_outer(self):
+        groups = [("Gemini", 4, True), ("수학", 3, False), ("Gemini_Generated_Image", 3, False)]
+        self.assertEqual(tidy.group_tree(groups), [
+            ("Gemini", 4, True, "", False),
+            ("Gemini_Generated_Image", 3, False, "Gemini", True),
+            ("수학", 3, False, "", False),
+        ])
+
+    def test_practice_folder_keeps_edits_and_refills_only_missing(self):
+        folder = sample.practice_folder(tidy.state_dir())
+        (folder / "메모").unlink()
+        (folder / "회의록.docx").write_text("내가 고친 것", "utf-8")
+        (folder / "내가 넣은 파일.txt").write_text("x", "utf-8")
+        self.assertEqual(sample.practice_folder(tidy.state_dir()), folder)
+        self.assertFalse((folder / "메모").exists())
+        tidy.execute(tidy.make_plan(folder))
+        sample.fill_sample(folder)
+        self.assertTrue((folder / "메모").exists())
+        self.assertFalse((folder / "회의록.docx").exists())  # 정리돼 옮겨진 것은 다시 만들지 않음
+        self.assertEqual((folder / "문서/회의록.docx").read_text("utf-8"), "내가 고친 것")
 
     def test_folder_depth_limit(self):
         self.assertIsNone(options.folder_path_problem("a/b"))
@@ -239,6 +328,7 @@ class TidyTest(unittest.TestCase):
         result = tidy.execute(plan)
         self.assertEqual(result.problems, [])
         self.assertEqual(len(result.moved), 15)
+        self.assertTrue((self.root / "문서" / "통계학_1주차.pdf").is_file())
         self.assertTrue((self.root / "문서" / "3월 영수증.pdf").is_file())
         self.assertTrue((self.root / "확인 필요" / "이상한파일.xyz").is_file())
         # 건드리지 않아야 하는 것들

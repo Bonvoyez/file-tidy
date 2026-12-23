@@ -29,11 +29,11 @@ The app is not code-signed, so your computer warns you the first time. Make sure
 
 ## How to use
 
-1. Try **Practice folder** first. It holds fake files only.
+1. Try **Practice folder** first. It holds fake files that you can add, delete and edit; your changes are kept.
 2. Pick a folder: **Downloads**, **Desktop** or **Other folder…**.
 3. Check the **Preview** tab.
 4. Press **③ Tidy**.
-5. See the **Results** tab. Press **Undo** to revert.
+5. See the **Results** tab. Press **Undo** to reverse the last run, or **Undo all** to reverse every run in that folder.
 
 In the preview: click the `Include` cell to leave a file out, click the `New name` cell to keep the original name, use `Rename` to type a name, or `Show in folder`.
 
@@ -55,12 +55,12 @@ Optional, and remembered between runs:
 
 - **Word packs:** homework, receipts and contracts, résumés, screenshots
 - **Your own words:** "if the name contains this word, use this folder"
-- **Shared names:** suggests the longest name shared by three or more files, with an optional second folder level
+- **Shared names:** suggests a folder when three or more file names start the same; only the ones you check are grouped, and they are remembered. Checking a short and a long name makes two folder levels
 - **Title suggestions:** for meaningless names (`untitled`, `download (3)`) in txt, md, docx and hwpx files, suggests the first line as the name
 
 ## Safety
 
-- Your files are moved, never deleted or overwritten.
+- Your files are moved, never deleted or overwritten. The one exception is `Delete` in the practice folder, which only removes files there.
 - Folders, shortcuts, hidden files and unfinished downloads are left alone.
 - Your home folder, whole drives and code projects (`.git`, `.hg`, `.svn`) are refused.
 - Undo removes only the empty folders the app created.

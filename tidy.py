@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import time
 import unicodedata
@@ -42,6 +43,8 @@ class Move:
     identity: tuple = ()
     name: str = ""       # 옮긴 뒤의 이름 (번호를 붙이기 전)
     title: str = ""      # 제목 제안. 사용자가 고른 파일만 적용합니다.
+    group: str = ""      # 겹치는 이름으로 묶였으면 그 폴더
+    by_word: bool = False  # 내 단어나 켠 묶음으로 정해졌으면 True
 
 
 @dataclass
@@ -49,6 +52,7 @@ class Plan:
     root: Path
     moves: list = field(default_factory=list)
     skipped: list = field(default_factory=list)  # (이름, 이유)
+    groups: list = field(default_factory=list)   # (이름, 파일 수, 체크됨)
 
 
 @dataclass
@@ -147,51 +151,85 @@ def _phrases(stem):
     return found
 
 
-def suggest_words(plan, chosen, minimum=3, limit=4):
-    """파일 이름에 겹치는 구절 [(구절, 파일 수)]. 폴더로 묶을지 물어볼 때 씁니다.
-
-    같은 파일들에 겹치는 구절이 여럿이면 가장 긴 것만 남깁니다.
-    더 짧은 구절은 파일이 더 많이 묶일 때만 따로 보여 줍니다.
-    """
-    used = [_normalize(word) for word, _ in chosen.words]
-    stems = [os.path.splitext(_normalize(m.src.name))[0] for m in plan.moves]
-    files = {}
-    for index, stem in enumerate(stems):
-        for phrase in _phrases(stem):
-            files.setdefault(phrase, set()).add(index)
-    longest = {}
-    for phrase, group in sorted(files.items()):
-        key = frozenset(group)
-        if len(key) >= minimum and len(phrase) > len(longest.get(key, "")):
-            longest[key] = phrase
+def _prefixes(stem):
+    """이름의 앞에서부터 단어 경계까지 자른 것들. 'a_b_c'면 a, a_b, a_b_c."""
     found = []
-    for group, phrase in longest.items():
-        # 내 단어나 켠 묶음이 이미 그만큼 구체적으로 담당하는 파일들이면 묻지 않습니다.
-        covered = all(plan.moves[i].reason.startswith(tr("이름에 '%s'").split("%s")[0]) for i in group)
-        part_of_used = any(_has_word(word, phrase) for word in used)
-        extends_used = any(_has_word(phrase, word) for word in used)
-        if phrase not in used and not part_of_used and (extends_used or not covered):
-            found.append((phrase, len(group)))
-    found.sort(key=lambda item: (-item[1], -len(item[0]), item[0]))
-    return found[:limit]
+    words = list(re.finditer(r"[^\s_\-()\[\].,+]+", stem))
+    meaningful = False
+    for word in words:
+        text = word.group().casefold()
+        meaningful |= text not in GENERIC_WORDS and not text.isdigit() and len(text) >= 2
+        phrase = stem[words[0].start():word.end()]
+        long_enough = len(phrase) >= (3 if phrase.isascii() else 2)
+        if meaningful and long_enough and folder_name_problem(phrase) is None:
+            found.append(phrase)
+    return found
 
 
-def suggest_nested(plan, chosen, found):
-    """[(바깥 단어, 바깥 폴더, 안쪽 단어, 안쪽 파일 수)]. 바깥이 파일을 더 많이 묶을 때만."""
-    stems = [os.path.splitext(_normalize(m.src.name))[0] for m in plan.moves]
-    count = lambda word: sum(1 for stem in stems if _has_word(stem, word))
-    outers = [(word, folder) for word, folder in chosen.words if "/" not in folder]
-    outers += [(phrase, phrase) for phrase, _ in found]
-    nested = []
-    for inner, number in found:
-        fits = [
-            (word, folder) for word, folder in outers
-            if _normalize(word) != inner and _has_word(inner, word) and count(word) > number
-        ]
-        if fits:
-            word, folder = max(fits, key=lambda pair: count(pair[0]))
-            nested.append((word, folder, inner, number))
-    return nested
+def _group(plan, chosen, minimum=3, limit=6):
+    """이름 앞부분이 겹치는 파일을 찾아 plan.groups에 담고, 체크한 것만 묶습니다.
+
+    아직 체크하지 않은 이름은 파일이 3개 이상일 때 제안합니다. 같은 파일들에 겹치는
+    이름이 여럿이면 가장 긴 것만 제안합니다. 한 번 체크한 이름은 파일이 1개여도
+    적용합니다. 짧은 이름과 긴 이름을 둘 다 체크하면 '짧은 이름/긴 이름'이 됩니다.
+    설치파일과 내 단어·묶음에 해당하는 파일은 빼고 셉니다.
+    """
+    files, spelling = {}, {}
+    for index, move in enumerate(plan.moves):
+        stem, ext = os.path.splitext(unicodedata.normalize("NFC", move.src.name))
+        if move.by_word or _EXT_TO_FOLDER.get(ext.casefold()) == INSTALLER_FOLDER:
+            continue
+        for phrase in _prefixes(stem):
+            key = phrase.casefold()
+            files.setdefault(key, set()).add(index)
+            spelling.setdefault(key, phrase)
+    # 기억한 이름은 처음 체크했을 때의 대소문자를 그대로 씁니다.
+    checked = {name.casefold(): name for name in chosen.grouped}
+    spelling.update({key: name for key, name in checked.items() if key in files})
+
+    longest = {}
+    for key, members in sorted(files.items()):
+        same = frozenset(members)
+        if len(same) >= minimum and len(key) > len(longest.get(same, "")):
+            longest[same] = key
+    offered = sorted(longest.items(), key=lambda item: (-len(item[0]), item[1]))
+    shown = [key for key in checked if key in files]
+    shown += [key for _, key in offered if key not in checked][:max(limit - len(shown), 0)]
+
+    folders = {}
+    for key in shown:
+        if key in checked:
+            for index in files[key]:
+                folders.setdefault(index, []).append(key)
+    for index, keys in folders.items():
+        keys.sort(key=len)
+        outer, inner = keys[0], keys[-1]
+        move = plan.moves[index]
+        folder = spelling[outer] if outer == inner else "%s/%s" % (spelling[outer], spelling[inner])
+        if _folder_problem(plan.root, plan.root / folder):
+            continue
+        move.folder = move.group = folder
+        move.reason = tr("겹치는 이름 '%s'") % spelling[inner]
+    shown.sort(key=lambda key: (-len(files[key]), key))
+    plan.groups = [(spelling[key], len(files[key]), key in checked) for key in shown]
+
+
+def group_tree(groups):
+    """[(이름, 파일 수, 체크됨, 바깥 이름, 바깥 체크됨)]. 바깥 이름 바로 뒤에 그 안의 이름."""
+    def outer_of(name):
+        fits = [g for g in groups if g[0] != name and g[0].casefold() in
+                [p.casefold() for p in _prefixes(name)]]
+        return min(fits, key=lambda g: len(g[0])) if fits else None
+
+    rows = []
+    for name, count, on in groups:
+        if outer_of(name) is None:
+            rows.append((name, count, on, "", False))
+            for inner, number, checked in groups:
+                outer = outer_of(inner)
+                if outer and outer[0] == name:
+                    rows.append((inner, number, checked, name, on))
+    return rows
 
 
 def _is_cloud_only(path):
@@ -207,6 +245,8 @@ def _is_cloud_only(path):
 def with_title(move, chosen):
     """제목 제안을 적용한 이동. 폴더도 새 이름 기준으로 다시 정합니다."""
     folder, why = classify(move.title, chosen)
+    if move.group:
+        folder, why = move.group, move.reason
     root = move.src.parent
     if _folder_problem(root, root / folder):
         return move
@@ -316,7 +356,6 @@ def make_plan(root, chosen=None):
     chosen = chosen or Options()
     root = check_root(root)
     plan = Plan(root)
-    reserved = set()
     for name in sorted(os.listdir(root), key=_normalize):
         path = root / name
         reason = skip_reason(path)
@@ -326,12 +365,16 @@ def make_plan(root, chosen=None):
         if reason is not None:
             plan.skipped.append((name, reason))
             continue
-        dst = free_path(root / folder / name, reserved)
-        reserved.add(_normalize(str(dst)))
         title = ""
         if chosen.titles and not _is_cloud_only(path):
             title = titles.suggest(path) or ""
-        plan.moves.append(Move(path, dst, folder, why, _identity(path), name, title))
+        by_word = why.startswith(tr("이름에 '%s'").split("%s")[0])
+        plan.moves.append(Move(path, root, folder, why, _identity(path), name, title, by_word=by_word))
+    _group(plan, chosen)
+    reserved = set()
+    for move in plan.moves:
+        move.dst = free_path(root / move.folder / move.name, reserved)
+        reserved.add(_normalize(str(move.dst)))
     return plan
 
 
@@ -386,6 +429,16 @@ def _write_line(handle, data):
     handle.flush()
 
 
+def _folder_key(folder):
+    info = os.lstat(folder)
+    return [info.st_dev, info.st_ino]
+
+
+def _write_made(handle, folder):
+    # "done": -1 은 이전 버전이 이 줄을 무시하게 하기 위한 값입니다.
+    _write_line(handle, {"done": -1, "made": folder[0], "key": folder[1]})
+
+
 def execute(plan):
     """미리보기에 나온 파일만 옮깁니다. 옮기기 전에 먼저 기록을 남깁니다."""
     result = Result()
@@ -410,10 +463,10 @@ def execute(plan):
                     continue
                 for level in _levels(plan.root, move.dst.parent):
                     if not os.path.lexists(level):
-                        # "done": -1 은 이전 버전이 이 줄을 무시하게 하기 위한 값입니다.
-                        _write_line(handle, {"done": -1, "made": str(level)})
-                        made.append(str(level))
-                        level.mkdir(exist_ok=True)
+                        level.mkdir()
+                        folder = (str(level), _folder_key(level))
+                        _write_made(handle, folder)
+                        made.append(folder)
 
                 def record(dst, move=move, index=index):
                     _write_line(handle, {
@@ -429,7 +482,7 @@ def execute(plan):
             except OSError as error:
                 result.problems.append((name, tr("옮기지 못함: %s") % (error.strerror or error)))
     if not result.moved:
-        _remove_empty(made)
+        _remove_empty(plan.root, made)
         os.replace(log, log.with_suffix(".empty"))
     return result
 
@@ -445,23 +498,31 @@ def _read_log(log):
             if "root" in data:
                 header = data
             elif "made" in data:
-                made.append(data["made"])
+                made.append((data["made"], data.get("key")))
             elif "done" in data:
                 if data["done"] in entries:
                     entries[data["done"]]["done"] = True
             else:
                 entries[data["id"]] = data
     if header:
-        header["made"] = made + header.get("made", [])
+        header["made"] = made
     return header, list(entries.values())
 
 
-def _remove_empty(folders):
-    """우리가 만든 폴더 중 빈 것만 지웁니다. 다른 파일이 하나라도 있으면 남습니다."""
+def _remove_empty(root, folders):
+    """우리가 만든 폴더 중 빈 것만 지웁니다. 지우는 조건은 모두 맞아야 합니다.
+
+    정리한 폴더 안에 있고, 바로가기가 아니며, 기록해 둔 바로 그 폴더(지웠다가 새로
+    만든 것이 아님)이고, 비어 있어야 합니다.
+    """
+    root = Path(root)
     # 안쪽 폴더부터 지워야 바깥 폴더가 비게 됩니다.
-    for folder in sorted(map(Path, folders), key=lambda p: len(p.parts), reverse=True):
+    for path, key in sorted(folders, key=lambda f: len(Path(f[0]).parts), reverse=True):
+        folder = Path(path)
         try:
-            if folder.is_symlink():
+            if root not in folder.parents or folder.is_symlink() or not folder.is_dir():
+                continue
+            if key is not None and _folder_key(folder) != key:
                 continue
             # 맥의 Finder가 저절로 만드는 .DS_Store만 있으면 빈 폴더로 봅니다.
             if os.listdir(folder) == [".DS_Store"]:
@@ -471,14 +532,21 @@ def _remove_empty(folders):
             pass
 
 
-def last_run(root):
-    """이 폴더에서 되돌릴 수 있는 가장 최근 정리. 없으면 None."""
+def runs(root):
+    """이 폴더에서 되돌릴 수 있는 정리들. 최근 것부터."""
     root = str(Path(root).resolve())
+    found = []
     for log in sorted(_history_dir().glob("*.jsonl"), reverse=True):
         header, entries = _read_log(log)
         if header and header["root"] == root and entries:
-            return {"log": log, "time": header["time"], "header": header, "entries": entries}
-    return None
+            found.append({"log": log, "time": header["time"], "header": header, "entries": entries})
+    return found
+
+
+def last_run(root):
+    """가장 최근 정리. 없으면 None."""
+    found = runs(root)
+    return found[0] if found else None
 
 
 def _was_moved(entry):
@@ -532,12 +600,45 @@ def reveal_command(path, platform=sys.platform):
     return ["xdg-open", str(Path(path).parent)]
 
 
+def open_path(path):
+    """파일이나 폴더를 컴퓨터의 기본 앱으로 엽니다."""
+    if sys.platform == "win32":
+        os.startfile(path)
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
+
+
 def undo(root):
     """가장 최근 정리를 되돌립니다. 원래 이름이 그새 생겼으면 번호를 붙입니다."""
     result = Result()
     run = last_run(root)
-    if run is None:
-        return result
+    if run is not None:
+        _undo_run(run, result)
+    return result
+
+
+def undo_all(root):
+    """이 폴더에서 한 정리를 모두, 최근 것부터 되돌립니다."""
+    result = Result()
+    made, pending = [], None
+    for run in runs(root):
+        made += run["header"]["made"]
+        if not _undo_run(run, result) and pending is None:
+            pending = run["log"]
+    # 나중 정리의 파일까지 빠져야 비는 폴더가 있으므로 한 번 더 확인합니다.
+    root = Path(root).resolve()
+    _remove_empty(root, made)
+    if pending is not None:
+        # 못 되돌린 파일이 있으면, 남은 폴더를 다음에 지울 수 있게 기록해 둡니다.
+        with open(pending, "a", encoding="utf-8") as handle:
+            for folder in made:
+                if os.path.isdir(folder[0]):
+                    _write_made(handle, folder)
+    return result
+
+
+def _undo_run(run, result):
+    """정리 한 번을 되돌립니다. 다시 시도할 파일이 남으면 False."""
     remaining = []
     for entry in reversed(run["entries"]):
         src, dst = Path(entry["src"]), Path(entry["dst"])
@@ -555,18 +656,21 @@ def undo(root):
         except OSError as error:
             remaining.append(entry)  # 열려 있는 파일 등은 다시 시도할 수 있게 남깁니다.
             result.problems.append((src.name, tr("되돌리지 못함: %s") % (error.strerror or error)))
-    log = run["log"]
+    log, header = run["log"], dict(run["header"])
+    made = header.pop("made")
     if remaining:
         temp = log.with_suffix(".writing")
         with open(temp, "w", encoding="utf-8") as handle:
-            _write_line(handle, run["header"])
+            _write_line(handle, header)
+            for folder in made:
+                _write_made(handle, folder)
             for entry in reversed(remaining):
                 done = entry.pop("done", False)
                 _write_line(handle, entry)
                 if done:
                     _write_line(handle, {"done": entry["id"]})
         os.replace(temp, log)
-    else:
-        _remove_empty(run["header"].get("made", []))
-        os.replace(log, log.with_suffix(".undone"))
-    return result
+        return False
+    _remove_empty(header["root"], made)
+    os.replace(log, log.with_suffix(".undone"))
+    return True

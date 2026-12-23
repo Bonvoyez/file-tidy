@@ -16,7 +16,7 @@ import options
 import tidy
 from i18n import tr
 from rules import PACKS
-from sample import make_sample
+from sample import fill_sample, make_sample, practice_folder
 
 
 class App:
@@ -32,8 +32,8 @@ class App:
         self.settings = tidy.state_dir() / "settings.json"
         self.chosen = options.load(self.settings)
         i18n.set_language(self.chosen.lang)
-        window.geometry("920x700")
-        window.minsize(820, 560)
+        window.geometry("920x820")
+        window.minsize(820, 680)
         self._build()
 
     def _build(self):
@@ -45,18 +45,33 @@ class App:
         ttk.Label(frame, text=tr("① 정리할 폴더를 고르세요. 고르기만 해서는 아무것도 옮기지 않습니다.")).pack(anchor="w")
         top = ttk.Frame(frame)
         top.pack(fill="x", pady=(6, 4))
-        ttk.Button(top, text="English" if i18n.lang == "ko" else "한국어", command=self.switch_language).pack(side="right")
+        language = tk.Label(top, text="🌐 English" if i18n.lang == "ko" else "🌐 한국어", bg="#5b4bd6", fg="white",
+                            padx=12, pady=4, cursor="hand2", takefocus=True)
+        language.pack(side="right")
+        for event in ("<Button-1>", "<Return>", "<space>"):
+            language.bind(event, lambda _: self.window.after_idle(self.switch_language))
         for text, command in (
             (tr("다운로드 폴더"), lambda: self.show(tidy.standard_folder("Downloads"))),
             (tr("바탕화면"), lambda: self.show(tidy.standard_folder("Desktop"))),
             (tr("다른 폴더…"), self.choose),
-            (tr("연습용 폴더"), lambda: self.show(make_sample())),
+            (tr("연습용 폴더"), lambda: self.show(practice_folder(tidy.state_dir()))),
         ):
             ttk.Button(top, text=text, command=command).pack(side="left", padx=(0, 6))
 
         self.path_text = tk.StringVar()
         ttk.Label(frame, textvariable=self.path_text, wraplength=780).pack(anchor="w")
-        self._build_options(frame)
+        self.practice_bar = ttk.Frame(frame)
+        ttk.Label(self.practice_bar, text=tr("연습 파일:")).pack(side="left")
+        for text, command in (
+            (tr("추가"), self.add_practice_file),
+            (tr("삭제"), self.delete_practice_file),
+            (tr("내용 수정"), self.edit_practice_file),
+            (tr("폴더 열기"), self.open_practice_folder),
+            (tr("다시 채우기"), self.refill_practice),
+            (tr("새로고침"), lambda: self.show(self.folder, keep=True)),
+        ):
+            ttk.Button(self.practice_bar, text=text, command=command).pack(side="left", padx=(6, 0))
+        self.options_box = self._build_options(frame)
         ttk.Label(frame, text=tr("② 미리보기 확인. '넣기' 칸을 누르면 빼고, '새 이름' 칸을 누르면 원래 이름과 바꿔 고릅니다.")).pack(anchor="w", pady=(10, 4))
 
         # 아래쪽 버튼을 먼저 배치해야 창이 작아져도 가려지지 않습니다.
@@ -66,6 +81,8 @@ class App:
         self.tidy_button.pack(side="right")
         self.undo_button = ttk.Button(bottom, text=tr("되돌리기"), command=self.undo, state="disabled")
         self.undo_button.pack(side="right", padx=8)
+        self.undo_all_button = ttk.Button(bottom, text=tr("처음으로 되돌리기"), command=self.undo_all, state="disabled")
+        self.undo_all_button.pack(side="right")
         ttk.Button(bottom, text=tr("이름 수정"), command=self.edit_name).pack(side="right")
         ttk.Button(bottom, text=tr("위치 열기"), command=self.open_location).pack(side="right", padx=8)
         self.status = tk.StringVar()
@@ -148,11 +165,10 @@ class App:
         self.word_list = ttk.Combobox(row, textvariable=self.saved_word, state="readonly", width=18)
         self.word_list.pack(side="left", padx=(16, 4))
         ttk.Button(row, text=tr("삭제"), command=self.remove_word).pack(side="left")
-        self.suggestions = ttk.Frame(box)
-        self.suggestions.pack(fill="x", pady=(6, 0))
-        self.nested = ttk.Frame(box)
-        self.nested.pack(fill="x")
+        self.groups = ttk.Frame(box)
+        self.groups.pack(fill="x", pady=(6, 0))
         self._list_words()
+        return box
 
     def _list_words(self):
         self.word_list["values"] = ["%s → %s" % tuple(pair) for pair in self.chosen.words]
@@ -178,15 +194,9 @@ class App:
         self._list_words()
         self.changed()
 
-    def add_nested(self, outer, outer_folder, inner):
-        """바깥 폴더와 그 안의 폴더를 한 번에 추가합니다."""
-        pairs = [[outer, outer_folder], [inner, "%s/%s" % (outer_folder, inner)]]
-        problem = options.folder_path_problem(pairs[1][1])
-        if problem:
-            messagebox.showerror(tr("추가할 수 없습니다"), problem)
-            return
-        self.chosen.words = [p for p in self.chosen.words if p[0] not in (outer, inner)] + pairs
-        self._list_words()
+    def toggle_group(self, name, on):
+        others = [g for g in self.chosen.grouped if g.casefold() != name.casefold()]
+        self.chosen.grouped = others + ([name] if on else [])
         self.changed()
 
     def remove_word(self):
@@ -320,14 +330,19 @@ class App:
                 self.summary.set(tr("아직 정리한 것이 없습니다."))
                 self.tabs.select(0)
         self.folder = Path(folder)
+        if self.folder == practice_folder(tidy.state_dir(), create=False):
+            self.practice_bar.pack(fill="x", pady=(4, 0), before=self.options_box)
+        else:
+            self.practice_bar.pack_forget()
         self.rows = {}
-        for child in self.suggestions.winfo_children() + self.nested.winfo_children():
+        for child in self.groups.winfo_children():
             child.destroy()
-        self.nested.configure(height=1)  # 버튼이 없어지면 자리를 줄입니다.
+        self.groups.configure(height=1)  # 묶음이 없으면 자리를 줄입니다.
         self.plan = None
         self.tree.delete(*self.tree.get_children())
         self.tidy_button.state(["disabled"])
         self.undo_button.state(["disabled"])
+        self.undo_all_button.state(["disabled"])
         self.path_text.set(str(self.folder))
         self.status.set("")
         try:
@@ -352,19 +367,24 @@ class App:
             for name, reason in self.plan.skipped:
                 self.tree.insert(group, "end", text=name, values=("", "", tr("그대로 둠"), reason))
         self._count()
-        words = tidy.suggest_words(self.plan, self.chosen)
-        if words:
-            ttk.Label(self.suggestions, text=tr("겹치는 이름으로 묶기:")).pack(side="left")
-            for word, count in words:
-                ttk.Button(self.suggestions, text=tr("%s (%d개)") % (word, count),
-                           command=lambda w=word: self.add_word(w, w)).pack(side="left", padx=(6, 0))
-        for outer, folder, inner, count in tidy.suggest_nested(self.plan, self.chosen, words):
-            row = ttk.Frame(self.nested)
-            row.pack(anchor="w", pady=(4, 0))
-            ttk.Button(row, text=tr("%s 폴더 안에 %s 만들기 (%d개)") % (folder, inner, count),
-                       command=lambda o=outer, f=folder, i=inner: self.add_nested(o, f, i)).pack(side="left")
+        if self.plan.groups:
+            ttk.Label(self.groups, text=tr("이름 앞부분이 겹치는 파일 (체크하면 폴더로 묶고 기억합니다)")).pack(anchor="w")
+        for name, count, on, outer, outer_on in tidy.group_tree(self.plan.groups):
+            text = tr("%s (%d개)") % (name, count)
+            if outer:
+                if outer_on:
+                    hint = tr("'%s' 폴더 안에 생깁니다") if on else tr("체크하면 '%s' 폴더 안에 생깁니다")
+                else:
+                    hint = tr("'%s'도 체크하면 그 안에 생깁니다")
+                text = "└ %s  —  %s" % (text, hint % outer)
+            value = tk.BooleanVar(value=on)
+            check = ttk.Checkbutton(self.groups, text=text, variable=value,
+                                    command=lambda n=name, v=value: self.toggle_group(n, v.get()))
+            check.value = value  # 변수가 사라지지 않게 붙잡아 둡니다.
+            check.pack(anchor="w", padx=(44 if outer else 18, 0))
         if can_undo:
             self.undo_button.state(["!disabled"])
+            self.undo_all_button.state(["!disabled"])
 
     @staticmethod
     def _destination(move):
@@ -408,6 +428,90 @@ class App:
         summary = tr("%d개를 되돌렸습니다. 정리할 때 만든 폴더는 비어 있으면 함께 지웁니다.") % len(result.moved)
         self.show(self.folder)
         self._show_results([(src.name, dst) for src, dst in result.moved], result.problems, summary)
+
+
+    def undo_all(self):
+        runs = tidy.runs(self.folder)
+        if not runs:
+            return
+        count = sum(len(run["entries"]) for run in runs)
+        if not messagebox.askyesno(
+            tr("처음으로 되돌릴까요?"),
+            tr("%s\n\n이 폴더에서 한 정리 %d번(파일 %d개)을 모두 되돌립니다.") % (self.folder, len(runs), count),
+        ):
+            return
+        try:
+            result = tidy.undo_all(self.folder)
+        except OSError as error:
+            messagebox.showerror(tr("되돌리지 못했습니다"), str(error))
+            return
+        summary = tr("%d개를 되돌렸습니다. 정리할 때 만든 폴더는 비어 있으면 함께 지웁니다.") % len(result.moved)
+        if result.problems:
+            summary += tr(" 확인할 파일 %d개.") % len(result.problems)
+        self.show(self.folder)
+        self._show_results([(src.name, dst) for src, dst in result.moved], result.problems, summary)
+
+
+    def add_practice_file(self):
+        name = simpledialog.askstring(tr("연습 파일 추가"), tr("파일 이름 (예: 수학_1.pdf)"), parent=self.window)
+        if name is None:
+            return
+        name = name.strip()
+        problem = options.folder_name_problem(name, 150, tr("파일 이름"))
+        if problem:
+            messagebox.showerror(tr("추가할 수 없습니다"), problem)
+            return
+        try:
+            with open(self.folder / name, "x", encoding="utf-8") as handle:
+                handle.write(name)
+        except FileExistsError:
+            messagebox.showerror(tr("추가할 수 없습니다"), tr("같은 이름의 파일이 이미 있습니다."))
+            return
+        except OSError as error:
+            messagebox.showerror(tr("추가할 수 없습니다"), str(error))
+            return
+        self.show(self.folder, keep=True)
+
+    def _practice_file(self):
+        """미리보기에서 고른 연습 파일. 연습용 폴더 바로 아래의 파일만."""
+        item = self.tree.focus()
+        if self.tabs.index("current") != 0 or item not in self.rows:
+            messagebox.showinfo(tr("파일 고르기"), tr("미리보기 표에서 파일 한 줄을 눌러 주세요."))
+            return None
+        path = self.rows[item].src
+        inside = path.parent == practice_folder(tidy.state_dir(), create=False).resolve()
+        return path if inside and path.is_file() and not path.is_symlink() else None
+
+    def delete_practice_file(self):
+        path = self._practice_file()
+        if path and messagebox.askyesno(tr("삭제할까요?"), tr("연습 파일 '%s'을(를) 완전히 삭제합니다.") % path.name):
+            try:
+                path.unlink()
+            except OSError as error:
+                messagebox.showerror(tr("삭제하지 못했습니다"), str(error))
+            self.show(self.folder, keep=True)
+
+    def edit_practice_file(self):
+        path = self._practice_file()
+        if not path:
+            return
+        if path.suffix.lower() not in (".txt", ".md"):
+            messagebox.showinfo(tr("내용 수정"), tr("txt와 md 파일만 내용을 고칠 수 있습니다. 고친 뒤 '새로고침'을 누르세요."))
+            return
+        self._open(path)
+
+    def open_practice_folder(self):
+        self._open(self.folder)
+
+    def _open(self, path):
+        try:
+            tidy.open_path(path)
+        except OSError as error:
+            messagebox.showerror(tr("열 수 없습니다"), str(error))
+
+    def refill_practice(self):
+        fill_sample(self.folder)
+        self.show(self.folder, keep=True)
 
 
 def selftest():

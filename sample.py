@@ -23,9 +23,28 @@ ENGLISH_FILES = [
 CONTENTS["untitled.txt"] = "Autumn trip plan\nHotels and transport"
 
 
+def fill_sample(folder):
+    """없는 연습 파일만 만듭니다. 이미 있거나 정리돼 옮겨진 파일은 건드리지 않습니다."""
+    english = i18n.lang == "en"
+    existing = {path.name for path in folder.rglob("*")}
+    for name in ENGLISH_FILES if english else SAMPLE_FILES:
+        if name not in existing:
+            text = CONTENTS.get(name, ("Practice file: " if english else "연습용 파일: ") + name)
+            (folder / name).write_text(text, encoding="utf-8")
+    (folder / ("my folder" if english else "내 폴더")).mkdir(exist_ok=True)
+
+
 def make_sample():
+    """시험용 임시 폴더."""
     folder = Path(tempfile.mkdtemp(prefix="practice-" if i18n.lang == "en" else "정리연습-"))
-    for name in ENGLISH_FILES if i18n.lang == "en" else SAMPLE_FILES:
-        (folder / name).write_text(CONTENTS.get(name, ("Practice file: " if i18n.lang == "en" else "연습용 파일: ") + name), encoding="utf-8")
-    (folder / ("my folder" if i18n.lang == "en" else "내 폴더")).mkdir()
+    fill_sample(folder)
+    return folder
+
+
+def practice_folder(state, create=True):
+    """사용자가 마음대로 고쳐 볼 수 있는 연습용 폴더. 다음에 열어도 그대로입니다."""
+    folder = state / ("practice" if i18n.lang == "en" else "연습용")
+    if create and not folder.exists():
+        folder.mkdir(parents=True)
+        fill_sample(folder)
     return folder

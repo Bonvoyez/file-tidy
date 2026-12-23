@@ -16,6 +16,7 @@ class Options:
     words: list = field(default_factory=list)    # [단어, 폴더] 직접 추가한 것
     titles: bool = False                         # 뜻 없는 이름에 제목 제안
     lang: str = "ko"                             # 화면과 새 폴더 이름의 언어
+    grouped: list = field(default_factory=list)  # 묶겠다고 체크한 겹치는 이름. 다음에도 적용
 
 
 def folder_name_problem(name, limit=50, what="폴더 이름"):
@@ -48,6 +49,7 @@ def load(path):
             packs=[p for p in data.get("packs", []) if p in PACKS],
             words=[[w, f] for w, f in data.get("words", []) if w and folder_path_problem(f) is None],
             titles=data.get("titles") is True,
+            grouped=[g for g in data.get("grouped", []) if isinstance(g, str) and folder_name_problem(g) is None],
             lang=data.get("lang") if data.get("lang") in LANGUAGES else "ko",
         )
     except (OSError, ValueError, TypeError, AttributeError):
