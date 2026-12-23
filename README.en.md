@@ -10,7 +10,7 @@ A desktop app that moves the files piling up in your Downloads folder or Desktop
 - File names and contents never leave your computer. No internet, account or fee needed.
 - The current version uses fixed rules, not AI.
 
-> **The app's screens and the folder names it creates are in Korean only.** Button names are shown below in Korean with their meaning.
+> The app starts in Korean. Press **English** at the top right to switch; folders created from then on get English names.
 
 ## Download
 
@@ -29,34 +29,34 @@ The app is not code-signed, so your computer warns you the first time. Make sure
 
 ## How to use
 
-1. Try **연습용 폴더** (practice folder) first. It holds fake files only.
-2. Pick a folder: **다운로드 폴더** (Downloads), **바탕화면** (Desktop) or **다른 폴더…** (other).
-3. Check the **미리보기** (preview) tab.
-4. Press **③ 정리하기** (tidy).
-5. See the **정리 결과** (results) tab. Press **되돌리기** (undo) to revert.
+1. Try **Practice folder** first. It holds fake files only.
+2. Pick a folder: **Downloads**, **Desktop** or **Other folder…**.
+3. Check the **Preview** tab.
+4. Press **③ Tidy**.
+5. See the **Results** tab. Press **Undo** to revert.
 
-In the preview: click the `넣기` (include) cell to leave a file out, click the `새 이름` (new name) cell to keep the original name, use `이름 수정` (rename) to type a name, or `위치 열기` (show in folder).
+In the preview: click the `Include` cell to leave a file out, click the `New name` cell to keep the original name, use `Rename` to type a name, or `Show in folder`.
 
 ## Sorting rules
 
 By default files are sorted by type:
 
-| Folder | Meaning | Files |
+| English folder | Korean folder | Files |
 |---|---|---|
-| 사진 | Pictures | jpg, png, heic, gif … |
-| 동영상 | Videos | mp4, mov, mkv … |
-| 음악 | Music | mp3, wav, m4a … |
-| 문서 | Documents | pdf, docx, hwp, pptx, xlsx, txt … |
-| 압축파일 | Archives | zip, 7z, rar … |
-| 설치파일 | Installers | exe, msi, dmg, pkg … |
-| 확인 필요 | Needs a look | unknown types |
+| Pictures | 사진 | jpg, png, heic, gif … |
+| Videos | 동영상 | mp4, mov, mkv … |
+| Music | 음악 | mp3, wav, m4a … |
+| Documents | 문서 | pdf, docx, hwp, pptx, xlsx, txt … |
+| Archives | 압축파일 | zip, 7z, rar … |
+| Installers | 설치파일 | exe, msi, dmg, pkg … |
+| Needs review | 확인 필요 | unknown types |
 
 Optional, and remembered between runs:
 
 - **Word packs:** homework, receipts and contracts, résumés, screenshots
 - **Your own words:** "if the name contains this word, use this folder"
 - **Shared names:** suggests the longest name shared by three or more files, with an optional second folder level
-- **Title suggestions:** for meaningless names (`무제`, `download (3)`) in txt, md, docx and hwpx files, suggests the first line as the name
+- **Title suggestions:** for meaningless names (`untitled`, `download (3)`) in txt, md, docx and hwpx files, suggests the first line as the name
 
 ## Safety
 

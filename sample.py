@@ -3,6 +3,8 @@
 import tempfile
 from pathlib import Path
 
+import i18n
+
 SAMPLE_FILES = [
     "가족사진.jpg", "회의록.docx", "3월 영수증.pdf", "역사 과제.hwp", "자료모음.zip",
     "program-setup.exe", "app.dmg", "스크린샷 2026-01-01.png", "노래.mp3",
@@ -12,9 +14,18 @@ SAMPLE_FILES = [
 CONTENTS = {"무제.txt": "가을 여행 계획\n숙소와 교통편 정리"}
 
 
+ENGLISH_FILES = [
+    "family photo.jpg", "meeting notes.docx", "March receipt.pdf", "history homework.hwp", "materials.zip",
+    "program-setup.exe", "app.dmg", "screenshot 2026-01-01.png", "song.mp3",
+    "strange file.xyz", "memo", "movie.mp4.crdownload", ".hidden-settings", "game shortcut.lnk",
+    "statistics_week1.pdf", "statistics_week2.pdf", "statistics summary.docx", "untitled.txt",
+]
+CONTENTS["untitled.txt"] = "Autumn trip plan\nHotels and transport"
+
+
 def make_sample():
-    folder = Path(tempfile.mkdtemp(prefix="정리연습-"))
-    for name in SAMPLE_FILES:
-        (folder / name).write_text(CONTENTS.get(name, "연습용 파일: " + name), encoding="utf-8")
-    (folder / "내 폴더").mkdir()
+    folder = Path(tempfile.mkdtemp(prefix="practice-" if i18n.lang == "en" else "정리연습-"))
+    for name in ENGLISH_FILES if i18n.lang == "en" else SAMPLE_FILES:
+        (folder / name).write_text(CONTENTS.get(name, ("Practice file: " if i18n.lang == "en" else "연습용 파일: ") + name), encoding="utf-8")
+    (folder / ("my folder" if i18n.lang == "en" else "내 폴더")).mkdir()
     return folder

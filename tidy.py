@@ -12,6 +12,7 @@ from pathlib import Path
 
 import macdate
 import titles
+from i18n import tr
 from options import Options, folder_name_problem
 from rules import EXTENSION_RULES, INSTALLER_FOLDER, PACKS, REVIEW_FOLDER
 
@@ -80,15 +81,15 @@ def check_root(root):
     """정리하면 안 되는 폴더면 ValueError."""
     root = Path(root).resolve()
     if not root.is_dir():
-        raise ValueError("폴더를 찾을 수 없습니다.")
+        raise ValueError(tr("폴더를 찾을 수 없습니다."))
     home = Path.home().resolve()
     if root == home or root in home.parents or root == Path(root.anchor):
-        raise ValueError("홈 폴더나 드라이브 전체는 정리할 수 없습니다. 그 안의 폴더를 골라 주세요.")
+        raise ValueError(tr("홈 폴더나 드라이브 전체는 정리할 수 없습니다. 그 안의 폴더를 골라 주세요."))
     for folder in (root, *root.parents):
         if folder == home:
             break  # 홈 폴더 자체를 git으로 관리하는 경우는 막지 않습니다.
         if any(os.path.lexists(folder / marker) for marker in PROJECT_MARKERS):
-            raise ValueError("코드 프로젝트 폴더는 정리할 수 없습니다. 파일을 옮기면 프로젝트가 깨질 수 있습니다.")
+            raise ValueError(tr("코드 프로젝트 폴더는 정리할 수 없습니다. 파일을 옮기면 프로젝트가 깨질 수 있습니다."))
     return root
 
 
@@ -114,19 +115,19 @@ def classify(filename, chosen=None):
         # 긴 단어가 더 구체적이므로 먼저 봅니다.
         rules = [(folder, word) for word, folder in sorted(chosen.words, key=lambda pair: -len(pair[0]))]
         rules += [
-            (folder, word)
+            (tr(folder), word)
             for pack, folders in PACKS.items() if pack in chosen.packs
             for folder, words in folders.items()
             for word in words
         ]
         for folder, word in rules:
             if _has_word(stem, word):
-                return folder, "이름에 '%s'" % word
+                return folder, tr("이름에 '%s'") % word
     if by_extension:
-        return by_extension, "%s 파일" % ext
+        return tr(by_extension), tr("%s 파일") % ext
     if ext:
-        return REVIEW_FOLDER, "%s는 모르는 종류" % ext
-    return REVIEW_FOLDER, "확장자가 없음"
+        return tr(REVIEW_FOLDER), tr("%s는 모르는 종류") % ext
+    return tr(REVIEW_FOLDER), tr("확장자가 없음")
 
 
 GENERIC_WORDS = {"img", "dsc", "scan", "copy", "final", "screenshot", "kakaotalk", "최종", "수정", "수정본", "복사본", "사본", "다운로드", "무제", "스크린샷", "화면"}
@@ -166,7 +167,7 @@ def suggest_words(plan, chosen, minimum=3, limit=4):
     found = []
     for group, phrase in longest.items():
         # 내 단어나 켠 묶음이 이미 그만큼 구체적으로 담당하는 파일들이면 묻지 않습니다.
-        covered = all(plan.moves[i].reason.startswith("이름에") for i in group)
+        covered = all(plan.moves[i].reason.startswith(tr("이름에 '%s'").split("%s")[0]) for i in group)
         part_of_used = any(_has_word(word, phrase) for word in used)
         extends_used = any(_has_word(phrase, word) for word in used)
         if phrase not in used and not part_of_used and (extends_used or not covered):
@@ -233,7 +234,7 @@ def skip_reason(path):
     try:
         info = os.lstat(path)
     except OSError:
-        return "읽을 수 없음"
+        return tr("읽을 수 없음")
     attributes = getattr(info, "st_file_attributes", 0)
     hidden_bits = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
     if (
@@ -243,25 +244,25 @@ def skip_reason(path):
         or attributes & hidden_bits
         or getattr(info, "st_flags", 0) & getattr(stat, "UF_HIDDEN", 0x8000)
     ):
-        return "숨김 파일"
+        return tr("숨김 파일")
     if stat.S_ISLNK(info.st_mode) or lower.endswith(SHORTCUT_SUFFIXES):
-        return "바로가기"
+        return tr("바로가기")
     if lower.endswith(PARTIAL_SUFFIXES):
-        return "내려받는 중인 파일"
+        return tr("내려받는 중인 파일")
     if stat.S_ISDIR(info.st_mode):
-        return "폴더"
+        return tr("폴더")
     if not stat.S_ISREG(info.st_mode):
-        return "일반 파일이 아님"
+        return tr("일반 파일이 아님")
     # 파이어폭스 등은 빈 '파일.pdf'와 '파일.pdf.part'를 함께 만듭니다.
     if any(os.path.lexists(str(path) + suffix) for suffix in PARTIAL_SUFFIXES):
-        return "내려받는 중인 파일"
+        return tr("내려받는 중인 파일")
     if path.parent.resolve() == APP_DIR:
-        return "정리 도구 자신의 파일"
+        return tr("정리 도구 자신의 파일")
     # 앱(.exe)으로 만든 경우, 다운로드 폴더에 둔 자기 자신을 옮기지 않습니다.
     if getattr(sys, "frozen", False) and path.resolve() == Path(sys.executable).resolve():
-        return "정리 도구 자신의 파일"
+        return tr("정리 도구 자신의 파일")
     if _is_mac_alias(path, info):
-        return "바로가기"
+        return tr("바로가기")
     return None
 
 
@@ -304,9 +305,9 @@ def _level_problem(folder):
         return None
     is_junction = getattr(os.lstat(folder), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
     if folder.is_symlink() or is_junction and folder.resolve() != folder.absolute():
-        return "'%s'이(가) 바로가기라서 옮기지 않음" % folder.name
+        return tr("'%s'이(가) 바로가기라서 옮기지 않음") % folder.name
     if not folder.is_dir():
-        return "'%s'이라는 파일이 있어 폴더를 만들 수 없음" % folder.name
+        return tr("'%s'이라는 파일이 있어 폴더를 만들 수 없음") % folder.name
     return None
 
 
@@ -401,7 +402,7 @@ def execute(plan):
             name = move.src.name
             try:
                 if skip_reason(move.src) is not None or _identity(move.src) != move.identity:
-                    result.problems.append((name, "미리보기 이후 파일이 바뀌어 건너뜀"))
+                    result.problems.append((name, tr("미리보기 이후 파일이 바뀌어 건너뜀")))
                     continue
                 problem = _folder_problem(plan.root, move.dst.parent)
                 if problem:
@@ -426,7 +427,7 @@ def execute(plan):
                 _write_line(handle, {"done": index})
                 result.moved.append((move.src, dst))
             except OSError as error:
-                result.problems.append((name, "옮기지 못함: %s" % (error.strerror or error)))
+                result.problems.append((name, tr("옮기지 못함: %s") % (error.strerror or error)))
     if not result.moved:
         _remove_empty(made)
         os.replace(log, log.with_suffix(".empty"))
@@ -493,7 +494,7 @@ def _was_moved(entry):
 
 def edited_name(filename, stem):
     """확장자는 그대로 두고 이름만 바꾼 파일 이름. 쓸 수 없으면 ValueError."""
-    problem = folder_name_problem(stem, 150, "파일 이름")
+    problem = folder_name_problem(stem, 150, tr("파일 이름"))
     if problem:
         raise ValueError(problem)
     return stem + os.path.splitext(filename)[1]
@@ -506,11 +507,11 @@ def rename(root, path, stem):
     run = last_run(root)
     entry = next((e for e in run["entries"] if e["dst"] == str(path)), None) if run else None
     if entry is None or not _was_moved(entry):
-        raise ValueError("파일이 옮겨졌거나 바뀌어 이름을 고칠 수 없습니다.")
+        raise ValueError(tr("파일이 옮겨졌거나 바뀌어 이름을 고칠 수 없습니다."))
     if target == path:
         return path
     if os.path.lexists(target):
-        raise ValueError("같은 이름의 파일이 이미 있습니다.")
+        raise ValueError(tr("같은 이름의 파일이 이미 있습니다."))
     identity = _identity(path)
     move_no_overwrite(path, target)
     with open(run["log"], "a", encoding="utf-8") as handle:
@@ -543,17 +544,17 @@ def undo(root):
         try:
             if not _was_moved(entry):
                 if not os.path.lexists(src):
-                    reason = "다른 파일로 바뀌어 있어 그대로 둠" if os.path.lexists(dst) else "파일이 옮겨졌거나 없어져 되돌리지 못함"
+                    reason = tr("다른 파일로 바뀌어 있어 그대로 둠") if os.path.lexists(dst) else tr("파일이 옮겨졌거나 없어져 되돌리지 못함")
                     result.problems.append((src.name, reason))
                 continue
             src.parent.mkdir(parents=True, exist_ok=True)
             restored = _move_to_free_name(dst, src)
             result.moved.append((dst, restored))
             if restored.name != src.name:
-                result.problems.append((src.name, "같은 이름이 있어 '%s'(으)로 되돌림" % restored.name))
+                result.problems.append((src.name, tr("같은 이름이 있어 '%s'(으)로 되돌림") % restored.name))
         except OSError as error:
             remaining.append(entry)  # 열려 있는 파일 등은 다시 시도할 수 있게 남깁니다.
-            result.problems.append((src.name, "되돌리지 못함: %s" % (error.strerror or error)))
+            result.problems.append((src.name, tr("되돌리지 못함: %s") % (error.strerror or error)))
     log = run["log"]
     if remaining:
         temp = log.with_suffix(".writing")

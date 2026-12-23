@@ -1,6 +1,8 @@
 """임시 폴더에서만 시험합니다. 실제 다운로드 폴더·바탕화면은 건드리지 않습니다."""
 
+import ast
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -10,6 +12,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+import i18n
 import macdate
 import options
 import tidy
@@ -110,6 +113,33 @@ class TidyTest(unittest.TestCase):
         self.assertEqual(macdate.get(self.root / "사진/a.jpg"), old)
         tidy.undo(self.root)
         self.assertEqual(macdate.get(self.root / "a.jpg"), old)
+
+    def test_every_screen_text_has_english(self):
+        missing = []
+        for name in ["app.py", "tidy.py", "options.py"]:
+            source = (Path(tidy.__file__).parent / name).read_text("utf-8")
+            for node in ast.walk(ast.parse(source)):
+                if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "tr" and isinstance(node.args[0], ast.Constant):
+                    text = node.args[0].value
+                    if text not in i18n.EN:
+                        missing.append(text)
+                    else:  # %s, %d 자리가 같은 순서여야 합니다.
+                        spots = r"%[sd]"
+                        self.assertEqual(re.findall(spots, text), re.findall(spots, i18n.EN[text]), text)
+        self.assertEqual(missing, [])
+
+    def test_english_folders_and_undo(self):
+        i18n.set_language("en")
+        self.addCleanup(i18n.set_language, "ko")
+        self.write("a.jpg")
+        self.write("history homework.hwp")
+        before = snapshot(self.root)
+        chosen = options.Options(packs=["학생"])
+        tidy.execute(tidy.make_plan(self.root, chosen))
+        self.assertTrue((self.root / "Pictures/a.jpg").is_file())
+        self.assertTrue((self.root / "Homework/history homework.hwp").is_file())
+        tidy.undo(self.root)
+        self.assertEqual(snapshot(self.root), before)
 
     def test_reveal_command(self):
         self.assertEqual(tidy.reveal_command("/a b/c.txt", "darwin"), ["open", "-R", "/a b/c.txt"])

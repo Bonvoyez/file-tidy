@@ -11,8 +11,10 @@ from dataclasses import replace
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+import i18n
 import options
 import tidy
+from i18n import tr
 from rules import PACKS
 from sample import make_sample
 
@@ -29,54 +31,59 @@ class App:
         self.result_rows = {}  # 정리 결과의 줄 → 지금 파일 위치
         self.settings = tidy.state_dir() / "settings.json"
         self.chosen = options.load(self.settings)
-        window.title("파일 정리 도구")
+        i18n.set_language(self.chosen.lang)
         window.geometry("920x700")
         window.minsize(820, 560)
+        self._build()
 
-        frame = ttk.Frame(window, padding=12)
+    def _build(self):
+        window = self.window
+        window.title(tr("파일 정리 도구"))
+        self.frame = frame = ttk.Frame(window, padding=12)
         frame.pack(fill="both", expand=True)
 
-        ttk.Label(frame, text="① 정리할 폴더를 고르세요. 고르기만 해서는 아무것도 옮기지 않습니다.").pack(anchor="w")
+        ttk.Label(frame, text=tr("① 정리할 폴더를 고르세요. 고르기만 해서는 아무것도 옮기지 않습니다.")).pack(anchor="w")
         top = ttk.Frame(frame)
         top.pack(fill="x", pady=(6, 4))
+        ttk.Button(top, text="English" if i18n.lang == "ko" else "한국어", command=self.switch_language).pack(side="right")
         for text, command in (
-            ("다운로드 폴더", lambda: self.show(tidy.standard_folder("Downloads"))),
-            ("바탕화면", lambda: self.show(tidy.standard_folder("Desktop"))),
-            ("다른 폴더…", self.choose),
-            ("연습용 폴더", lambda: self.show(make_sample())),
+            (tr("다운로드 폴더"), lambda: self.show(tidy.standard_folder("Downloads"))),
+            (tr("바탕화면"), lambda: self.show(tidy.standard_folder("Desktop"))),
+            (tr("다른 폴더…"), self.choose),
+            (tr("연습용 폴더"), lambda: self.show(make_sample())),
         ):
             ttk.Button(top, text=text, command=command).pack(side="left", padx=(0, 6))
 
         self.path_text = tk.StringVar()
         ttk.Label(frame, textvariable=self.path_text, wraplength=780).pack(anchor="w")
         self._build_options(frame)
-        ttk.Label(frame, text="② 미리보기 확인. '넣기' 칸을 누르면 빼고, '새 이름' 칸을 누르면 원래 이름과 바꿔 고릅니다.").pack(anchor="w", pady=(10, 4))
+        ttk.Label(frame, text=tr("② 미리보기 확인. '넣기' 칸을 누르면 빼고, '새 이름' 칸을 누르면 원래 이름과 바꿔 고릅니다.")).pack(anchor="w", pady=(10, 4))
 
         # 아래쪽 버튼을 먼저 배치해야 창이 작아져도 가려지지 않습니다.
         bottom = ttk.Frame(frame)
         bottom.pack(side="bottom", fill="x", pady=(8, 0))
-        self.tidy_button = ttk.Button(bottom, text="③ 정리하기", command=self.run, state="disabled")
+        self.tidy_button = ttk.Button(bottom, text=tr("③ 정리하기"), command=self.run, state="disabled")
         self.tidy_button.pack(side="right")
-        self.undo_button = ttk.Button(bottom, text="되돌리기", command=self.undo, state="disabled")
+        self.undo_button = ttk.Button(bottom, text=tr("되돌리기"), command=self.undo, state="disabled")
         self.undo_button.pack(side="right", padx=8)
-        ttk.Button(bottom, text="이름 수정", command=self.edit_name).pack(side="right")
-        ttk.Button(bottom, text="위치 열기", command=self.open_location).pack(side="right", padx=8)
+        ttk.Button(bottom, text=tr("이름 수정"), command=self.edit_name).pack(side="right")
+        ttk.Button(bottom, text=tr("위치 열기"), command=self.open_location).pack(side="right", padx=8)
         self.status = tk.StringVar()
         ttk.Label(bottom, textvariable=self.status).pack(side="left")
 
-        ttk.Label(frame, text="파일은 지우지 않고 옮기기만 합니다. 인터넷을 사용하지 않습니다.").pack(side="bottom", anchor="w")
+        ttk.Label(frame, text=tr("파일은 지우지 않고 옮기기만 합니다. 인터넷을 사용하지 않습니다.")).pack(side="bottom", anchor="w")
 
         self.tabs = ttk.Notebook(frame)
         self.tabs.pack(fill="both", expand=True)
-        self.tree = self._table("미리보기", (
-            ("#0", "파일 이름", 230), ("pick", "넣기", 50), ("title", "새 이름", 170), ("to", "옮길 폴더", 130), ("why", "이유", 150),
+        self.tree = self._table(tr("미리보기"), (
+            ("#0", tr("파일 이름"), 230), ("pick", tr("넣기"), 50), ("title", tr("새 이름"), 170), ("to", tr("옮길 폴더"), 130), ("why", tr("이유"), 150),
         ))
         self.tree.bind("<ButtonRelease-1>", self.click)
-        ttk.Label(self.tree.master, text="'확인 필요' 폴더: 어떤 종류인지 알 수 없는 파일을 모읍니다. 열어 보고 직접 정리하세요.").grid(row=1, column=0, sticky="w", pady=4)
-        self.results = self._table("정리 결과", (
-            ("#0", "원래 이름", 240), ("new", "지금 이름", 240), ("to", "폴더", 110), ("note", "알림", 150),
+        ttk.Label(self.tree.master, text=tr("'확인 필요' 폴더: 어떤 종류인지 알 수 없는 파일을 모읍니다. 열어 보고 직접 정리하세요.")).grid(row=1, column=0, sticky="w", pady=4)
+        self.results = self._table(tr("정리 결과"), (
+            ("#0", tr("원래 이름"), 240), ("new", tr("지금 이름"), 240), ("to", tr("폴더"), 110), ("note", tr("알림"), 150),
         ))
-        self.summary = tk.StringVar(value="아직 정리한 것이 없습니다.")
+        self.summary = tk.StringVar(value=tr("아직 정리한 것이 없습니다."))
         ttk.Label(self.results.master, textvariable=self.summary, wraplength=760).grid(row=1, column=0, sticky="w", pady=4)
 
     def _table(self, tab, columns):
@@ -94,35 +101,53 @@ class App:
         page.columnconfigure(0, weight=1)
         return tree
 
+    def switch_language(self):
+        """화면을 다른 언어로 다시 그립니다. 이미 만든 폴더 이름은 바꾸지 않습니다."""
+        self.chosen.lang = "en" if i18n.lang == "ko" else "ko"
+        i18n.set_language(self.chosen.lang)
+        self._save()
+        folder, self.folder, self.plan = self.folder, None, None
+        self.rows, self.result_rows = {}, {}
+        self.frame.destroy()
+        self._build()
+        if folder:
+            self.show(folder)
+
+    def _save(self):
+        try:
+            options.save(self.settings, self.chosen)
+        except OSError:
+            pass  # 저장하지 못해도 이번 실행에는 적용됩니다.
+
     def _build_options(self, frame):
-        box = ttk.LabelFrame(frame, text="분류 기준 (고르지 않으면 파일 종류별로만 나눕니다)", padding=8)
+        box = ttk.LabelFrame(frame, text=tr("분류 기준 (고르지 않으면 파일 종류별로만 나눕니다)"), padding=8)
         box.pack(fill="x", pady=(8, 0))
 
         row = ttk.Frame(box)
         row.pack(fill="x")
         self.titles = tk.BooleanVar(value=self.chosen.titles)
-        ttk.Checkbutton(row, text="뜻 없는 이름에 제목 제안 (txt, md, docx, hwpx)", variable=self.titles, command=self.changed).pack(side="left")
+        ttk.Checkbutton(row, text=tr("뜻 없는 이름에 제목 제안 (txt, md, docx, hwpx)"), variable=self.titles, command=self.changed).pack(side="left")
 
         row = ttk.Frame(box)
         row.pack(fill="x", pady=(6, 0))
-        ttk.Label(row, text="추가로 묶기:").pack(side="left")
+        ttk.Label(row, text=tr("추가로 묶기:")).pack(side="left")
         self.packs = {}
         for pack, folders in PACKS.items():
             self.packs[pack] = tk.BooleanVar(value=pack in self.chosen.packs)
-            label = "%s (%s)" % (pack, ", ".join(folders)) if pack not in folders else pack
+            label = "%s (%s)" % (tr(pack), ", ".join(map(tr, folders))) if pack not in folders else tr(pack)
             ttk.Checkbutton(row, text=label, variable=self.packs[pack], command=self.changed).pack(side="left", padx=(8, 0))
 
         row = ttk.Frame(box)
         row.pack(fill="x", pady=(6, 0))
         self.word, self.word_folder, self.saved_word = tk.StringVar(), tk.StringVar(), tk.StringVar()
-        ttk.Label(row, text="이름에").pack(side="left")
+        ttk.Label(row, text=tr("이름에")).pack(side="left")
         ttk.Entry(row, textvariable=self.word, width=12).pack(side="left", padx=4)
-        ttk.Label(row, text="이 있으면 폴더").pack(side="left")
+        ttk.Label(row, text=tr("이 있으면 폴더")).pack(side="left")
         ttk.Entry(row, textvariable=self.word_folder, width=12).pack(side="left", padx=4)
-        ttk.Button(row, text="추가", command=self.add_word).pack(side="left")
+        ttk.Button(row, text=tr("추가"), command=self.add_word).pack(side="left")
         self.word_list = ttk.Combobox(row, textvariable=self.saved_word, state="readonly", width=18)
         self.word_list.pack(side="left", padx=(16, 4))
-        ttk.Button(row, text="삭제", command=self.remove_word).pack(side="left")
+        ttk.Button(row, text=tr("삭제"), command=self.remove_word).pack(side="left")
         self.suggestions = ttk.Frame(box)
         self.suggestions.pack(fill="x", pady=(6, 0))
         self.nested = ttk.Frame(box)
@@ -136,19 +161,16 @@ class App:
     def changed(self):
         self.chosen.titles = self.titles.get()
         self.chosen.packs = [pack for pack, on in self.packs.items() if on.get()]
-        try:
-            options.save(self.settings, self.chosen)
-        except OSError:
-            pass  # 저장하지 못해도 이번 실행에는 적용됩니다.
+        self._save()
         if self.folder:
             self.show(self.folder, keep=True)
 
     def add_word(self, word=None, folder=None):
         word = (word or self.word.get()).strip()
         folder = (folder or self.word_folder.get()).strip() or word
-        problem = "단어를 적어 주세요." if not word else options.folder_path_problem(folder)
+        problem = tr("단어를 적어 주세요.") if not word else options.folder_path_problem(folder)
         if problem:
-            messagebox.showerror("추가할 수 없습니다", problem)
+            messagebox.showerror(tr("추가할 수 없습니다"), problem)
             return
         self.chosen.words = [p for p in self.chosen.words if p[0] != word] + [[word, folder]]
         self.word.set("")
@@ -161,7 +183,7 @@ class App:
         pairs = [[outer, outer_folder], [inner, "%s/%s" % (outer_folder, inner)]]
         problem = options.folder_path_problem(pairs[1][1])
         if problem:
-            messagebox.showerror("추가할 수 없습니다", problem)
+            messagebox.showerror(tr("추가할 수 없습니다"), problem)
             return
         self.chosen.words = [p for p in self.chosen.words if p[0] not in (outer, inner)] + pairs
         self._list_words()
@@ -208,12 +230,12 @@ class App:
         new = self.edited.get(name) or move.title
         title = ("%s %s" % ("☐" if name in self.kept else "☑", new)) if new else ""
         shown = self._applied(move)
-        to = self._destination(shown) if on else "그대로 둠"
+        to = self._destination(shown) if on else tr("그대로 둠")
         self.tree.item(item, text=name, values=("☑" if on else "☐", title, to, shown.reason))
 
     def _count(self):
         count = len(self.selected_moves())
-        self.status.set("옮길 파일 %d개" % count)
+        self.status.set(tr("옮길 파일 %d개") % count)
         self.tidy_button.state(["!disabled" if count else "disabled"])
 
     def _selection(self):
@@ -222,7 +244,7 @@ class App:
         rows = self.rows if tree is self.tree else self.result_rows
         item = tree.focus()
         if item not in rows:
-            messagebox.showinfo("파일 고르기", "먼저 표에서 파일 한 줄을 눌러 주세요.")
+            messagebox.showinfo(tr("파일 고르기"), tr("먼저 표에서 파일 한 줄을 눌러 주세요."))
             return None
         return tree, item
 
@@ -233,12 +255,12 @@ class App:
         tree, item = picked
         path = self.rows[item].src if tree is self.tree else self.result_rows[item]
         if not path.exists():
-            messagebox.showerror("열 수 없습니다", "파일이 그 자리에 없습니다.")
+            messagebox.showerror(tr("열 수 없습니다"), tr("파일이 그 자리에 없습니다."))
             return
         try:
             subprocess.Popen(tidy.reveal_command(path))
         except OSError as error:
-            messagebox.showerror("열 수 없습니다", str(error))
+            messagebox.showerror(tr("열 수 없습니다"), str(error))
 
     def edit_name(self):
         picked = self._selection()
@@ -248,7 +270,7 @@ class App:
         path = self.rows[item].src if tree is self.tree else self.result_rows[item]
         current = self._applied(self.rows[item]).name if tree is self.tree else path.name
         stem = simpledialog.askstring(
-            "이름 수정", "새 이름 (확장자는 그대로 둡니다)",
+            tr("이름 수정"), tr("새 이름 (확장자는 그대로 둡니다)"),
             initialvalue=os.path.splitext(current)[0], parent=self.window,
         )
         if stem is None:
@@ -262,11 +284,11 @@ class App:
                 return
             new = tidy.rename(self.folder, path, stem.strip())
         except (OSError, ValueError) as error:
-            messagebox.showerror("이름을 고칠 수 없습니다", str(error))
+            messagebox.showerror(tr("이름을 고칠 수 없습니다"), str(error))
             return
         self.result_rows[item] = new
         self.results.set(item, "new", new.name)
-        self.results.set(item, "note", "직접 수정함")
+        self.results.set(item, "note", tr("직접 수정함"))
         self.show(self.folder, keep=True)
         self.tabs.select(1)
 
@@ -276,7 +298,7 @@ class App:
         self.result_rows = {}
         root = Path(self.folder).resolve()
         for old, path in sorted(moved, key=lambda pair: pair[0] == pair[1].name):
-            note = "이름 바뀜" if old != path.name else ""
+            note = tr("이름 바뀜") if old != path.name else ""
             item = self.results.insert("", "end", text=old, values=(path.name, path.parent.relative_to(root).as_posix() if root in path.parents[1:] else path.parent.name, note))
             self.result_rows[item] = path
         for name, reason in problems:
@@ -295,7 +317,7 @@ class App:
             if Path(folder) != self.folder:
                 self.results.delete(*self.results.get_children())
                 self.result_rows = {}
-                self.summary.set("아직 정리한 것이 없습니다.")
+                self.summary.set(tr("아직 정리한 것이 없습니다."))
                 self.tabs.select(0)
         self.folder = Path(folder)
         self.rows = {}
@@ -313,12 +335,12 @@ class App:
             can_undo = tidy.last_run(self.plan.root) is not None
         except PermissionError:
             messagebox.showerror(
-                "접근 권한이 필요합니다",
-                "이 폴더를 읽을 수 없습니다.\n맥: 시스템 설정 > 개인정보 보호 및 보안 > 파일 및 폴더에서 허용해 주세요.",
+                tr("접근 권한이 필요합니다"),
+                tr("이 폴더를 읽을 수 없습니다.\n맥: 시스템 설정 > 개인정보 보호 및 보안 > 파일 및 폴더에서 허용해 주세요."),
             )
             return
         except (OSError, ValueError) as error:
-            messagebox.showerror("열 수 없습니다", str(error))
+            messagebox.showerror(tr("열 수 없습니다"), str(error))
             return
 
         for move in self.plan.moves:
@@ -326,20 +348,20 @@ class App:
             self.rows[item] = move
             self._draw_row(item)
         if self.plan.skipped:
-            group = self.tree.insert("", "end", text="건드리지 않는 항목 %d개 (눌러서 보기)" % len(self.plan.skipped))
+            group = self.tree.insert("", "end", text=tr("건드리지 않는 항목 %d개 (눌러서 보기)") % len(self.plan.skipped))
             for name, reason in self.plan.skipped:
-                self.tree.insert(group, "end", text=name, values=("", "", "그대로 둠", reason))
+                self.tree.insert(group, "end", text=name, values=("", "", tr("그대로 둠"), reason))
         self._count()
         words = tidy.suggest_words(self.plan, self.chosen)
         if words:
-            ttk.Label(self.suggestions, text="겹치는 이름으로 묶기:").pack(side="left")
+            ttk.Label(self.suggestions, text=tr("겹치는 이름으로 묶기:")).pack(side="left")
             for word, count in words:
-                ttk.Button(self.suggestions, text="%s (%d개)" % (word, count),
+                ttk.Button(self.suggestions, text=tr("%s (%d개)") % (word, count),
                            command=lambda w=word: self.add_word(w, w)).pack(side="left", padx=(6, 0))
         for outer, folder, inner, count in tidy.suggest_nested(self.plan, self.chosen, words):
             row = ttk.Frame(self.nested)
             row.pack(anchor="w", pady=(4, 0))
-            ttk.Button(row, text="%s 폴더 안에 %s 만들기 (%d개)" % (folder, inner, count),
+            ttk.Button(row, text=tr("%s 폴더 안에 %s 만들기 (%d개)") % (folder, inner, count),
                        command=lambda o=outer, f=folder, i=inner: self.add_nested(o, f, i)).pack(side="left")
         if can_undo:
             self.undo_button.state(["!disabled"])
@@ -348,26 +370,26 @@ class App:
     def _destination(move):
         if move.dst.name == move.src.name:
             return move.folder
-        return "%s (새 이름: %s)" % (move.folder, move.dst.name)
+        return tr("%s (새 이름: %s)") % (move.folder, move.dst.name)
 
     def run(self):
         moves = self.selected_moves()
         count = len(moves)
         if not messagebox.askyesno(
-            "정리할까요?",
-            "%s\n\n위 폴더의 파일 %d개를 선택한 대로 옮깁니다.\n나중에 '되돌리기'로 되돌릴 수 있습니다." % (self.plan.root, count),
+            tr("정리할까요?"),
+            tr("%s\n\n위 폴더의 파일 %d개를 선택한 대로 옮깁니다.\n나중에 '되돌리기'로 되돌릴 수 있습니다.") % (self.plan.root, count),
         ):
             return
         try:
             result = tidy.execute(tidy.Plan(self.plan.root, moves))
         except OSError as error:
-            messagebox.showerror("정리하지 못했습니다", str(error))
+            messagebox.showerror(tr("정리하지 못했습니다"), str(error))
             return
         renamed = sum(1 for src, dst in result.moved if src.name != dst.name)
-        summary = "%d개를 옮겼습니다. " % len(result.moved)
-        summary += "이름이 바뀐 파일 %d개 (위쪽)." % renamed if renamed else "이름이 바뀐 파일은 없습니다."
+        summary = tr("%d개를 옮겼습니다. ") % len(result.moved)
+        summary += tr("이름이 바뀐 파일 %d개 (위쪽).") % renamed if renamed else tr("이름이 바뀐 파일은 없습니다.")
         if result.problems:
-            summary += " 옮기지 못한 파일 %d개." % len(result.problems)
+            summary += tr(" 옮기지 못한 파일 %d개.") % len(result.problems)
         self.show(self.folder)
         self._show_results([(src.name, dst) for src, dst in result.moved], result.problems, summary)
 
@@ -375,15 +397,15 @@ class App:
         run = tidy.last_run(self.folder)
         if run is None:
             return
-        when = time.strftime("%m월 %d일 %H:%M", time.localtime(run["time"]))
-        if not messagebox.askyesno("되돌릴까요?", "%s에 정리한 파일 %d개를 원래 자리로 옮깁니다." % (when, len(run["entries"]))):
+        when = time.strftime(tr("%m월 %d일 %H:%M"), time.localtime(run["time"]))
+        if not messagebox.askyesno(tr("되돌릴까요?"), tr("%s에 정리한 파일 %d개를 원래 자리로 옮깁니다.") % (when, len(run["entries"]))):
             return
         try:
             result = tidy.undo(self.folder)
         except OSError as error:
-            messagebox.showerror("되돌리지 못했습니다", str(error))
+            messagebox.showerror(tr("되돌리지 못했습니다"), str(error))
             return
-        summary = "%d개를 되돌렸습니다. 정리할 때 만든 폴더는 비어 있으면 함께 지웁니다." % len(result.moved)
+        summary = tr("%d개를 되돌렸습니다. 정리할 때 만든 폴더는 비어 있으면 함께 지웁니다.") % len(result.moved)
         self.show(self.folder)
         self._show_results([(src.name, dst) for src, dst in result.moved], result.problems, summary)
 
