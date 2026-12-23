@@ -6,10 +6,15 @@ import sys
 import tempfile
 import unicodedata
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
+import macdate
+import options
 import tidy
+import titles
+from rules import PACKS
 from sample import SAMPLE_FILES
 
 
@@ -58,7 +63,88 @@ class TidyTest(unittest.TestCase):
             "메모": "확인 필요",
         }
         for name, folder in expected.items():
-            self.assertEqual(tidy.classify(name)[0], folder, name)
+            self.assertEqual(tidy.classify(name, options.Options(packs=list(PACKS)))[0], folder, name)
+
+    def test_word_folders_are_off_by_default(self):
+        self.assertEqual(tidy.classify("역사 과제.hwp")[0], "문서")
+        self.assertEqual(tidy.classify("역사 과제.hwp", options.Options(packs=["학생"]))[0], "과제")
+
+    def test_own_word(self):
+        chosen = options.Options(words=[["통계학", "수업"]])
+        self.assertEqual(tidy.classify("통계학_1.pdf", chosen)[0], "수업")
+
+    def test_undo_removes_only_empty_folders_it_made(self):
+        (self.root / "음악").mkdir()  # 원래 있던 빈 폴더
+        for name in ["a.jpg", "b.pdf", "c.mp3"]:
+            self.write(name)
+        tidy.execute(tidy.make_plan(self.root))
+        self.write("사진/.DS_Store")
+        self.write("문서/내가 넣은 파일.txt")
+        tidy.undo(self.root)
+        self.assertFalse((self.root / "사진").exists())
+        self.assertTrue((self.root / "음악").is_dir())
+        self.assertTrue((self.root / "문서/내가 넣은 파일.txt").is_file())
+
+    def test_rename_after_tidy_can_be_undone(self):
+        self.write("a.jpg", "원본")
+        tidy.execute(tidy.make_plan(self.root))
+        new = tidy.rename(self.root, self.root / "사진/a.jpg", "여행")
+        self.assertEqual(new, self.root / "사진/여행.jpg")
+        self.assertEqual(len(tidy.undo(self.root).moved), 1)
+        self.assertEqual(snapshot(self.root), {"a.jpg": "원본".encode()})
+
+    def test_rename_refuses_bad_or_taken_names(self):
+        self.write("a.jpg")
+        self.write("b.jpg")
+        tidy.execute(tidy.make_plan(self.root))
+        for stem in ["b", "../밖", "", "x/y"]:
+            with self.assertRaises(ValueError, msg=stem):
+                tidy.rename(self.root, self.root / "사진/a.jpg", stem)
+        self.assertEqual(sorted(p.name for p in (self.root / "사진").iterdir()), ["a.jpg", "b.jpg"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "맥 전용")
+    def test_date_added_survives_tidy_and_undo(self):
+        old = (1_700_000_000, 0)
+        macdate.put(self.write("a.jpg"), old)
+        tidy.execute(tidy.make_plan(self.root))
+        self.assertEqual(macdate.get(self.root / "사진/a.jpg"), old)
+        tidy.undo(self.root)
+        self.assertEqual(macdate.get(self.root / "a.jpg"), old)
+
+    def test_reveal_command(self):
+        self.assertEqual(tidy.reveal_command("/a b/c.txt", "darwin"), ["open", "-R", "/a b/c.txt"])
+
+    def test_bad_folder_names_are_refused(self):
+        for name in ["", "..", "a/b", "a\\b", "../밖", "CON", ".숨김", "끝점."]:
+            self.assertIsNotNone(options.folder_name_problem(name), name)
+        self.assertIsNone(options.folder_name_problem("통계학 수업"))
+
+    def test_options_are_saved_and_bad_entries_dropped(self):
+        path = tidy.state_dir() / "settings.json"
+        options.save(path, options.Options(packs=["학생", "없는 묶음"], words=[["a", "../x"], ["b", "c"]]))
+        self.assertEqual(options.load(path), options.Options(packs=["학생"], words=[["b", "c"]]))
+
+    def test_suggest_repeated_words(self):
+        for name in ["통계학_1.pdf", "통계학_2.pdf", "통계학 정리.docx", "IMG_1.jpg"]:
+            self.write(name)
+        self.assertEqual(tidy.suggest_words(tidy.make_plan(self.root), options.Options()), [("통계학", 3)])
+
+    def test_title_suggestion_rename_and_undo(self):
+        self.write("무제.txt", "# 가을 여행/계획\n본문")
+        self.write("회의록.txt", "다른 첫 줄")
+        with zipfile.ZipFile(self.root / "다운로드 (3).docx", "w") as archive:
+            archive.writestr("word/document.xml", '<w:document xmlns:w="u"><w:p><w:t>연말 보고</w:t></w:p></w:document>')
+        self.write("IMG_2.docx", "깨진 파일")
+        before = snapshot(self.root)
+        chosen = options.Options(titles=True)
+        plan = tidy.make_plan(self.root, chosen)
+        found = {m.src.name: m.title for m in plan.moves if m.title}
+        self.assertEqual(found, {"무제.txt": "가을 여행 계획.txt", "다운로드 (3).docx": "연말 보고.docx"})
+        plan.moves = [tidy.with_title(m, chosen) if m.title else m for m in plan.moves]
+        tidy.execute(plan)
+        self.assertTrue((self.root / "문서/가을 여행 계획.txt").is_file())
+        tidy.undo(self.root)
+        self.assertEqual(snapshot(self.root), before)
 
     def test_preview_changes_nothing(self):
         self.make_files()
@@ -73,8 +159,8 @@ class TidyTest(unittest.TestCase):
         plan = tidy.make_plan(self.root)
         result = tidy.execute(plan)
         self.assertEqual(result.problems, [])
-        self.assertEqual(len(result.moved), 11)
-        self.assertTrue((self.root / "영수증" / "3월 영수증.pdf").is_file())
+        self.assertEqual(len(result.moved), 15)
+        self.assertTrue((self.root / "문서" / "3월 영수증.pdf").is_file())
         self.assertTrue((self.root / "확인 필요" / "이상한파일.xyz").is_file())
         # 건드리지 않아야 하는 것들
         for name in ["영화.mp4.crdownload", ".숨김설정", "게임 바로가기.lnk", "내 폴더/안쪽.txt"]:

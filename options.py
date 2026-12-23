@@ -1,0 +1,44 @@
+"""사용자가 고른 분류 기준. 되돌리기 기록과 같은 곳에 저장합니다."""
+
+import json
+from dataclasses import asdict, dataclass, field
+
+from rules import PACKS
+
+FORBIDDEN = '<>:"/\\|?*'
+RESERVED = {"con", "prn", "aux", "nul"} | {"%s%d" % (p, n) for p in ("com", "lpt") for n in range(1, 10)}
+
+
+@dataclass
+class Options:
+    packs: list = field(default_factory=list)    # 켠 단어 묶음 이름
+    words: list = field(default_factory=list)    # [단어, 폴더] 직접 추가한 것
+    titles: bool = False                         # 뜻 없는 이름에 제목 제안
+
+
+def folder_name_problem(name, limit=50, what="폴더 이름"):
+    """폴더(또는 파일) 이름으로 쓸 수 없으면 이유를, 괜찮으면 None."""
+    if not name or name != name.strip() or len(name) > limit:
+        return "%s은 1~%d자로, 앞뒤 빈칸 없이 적어 주세요." % (what, limit)
+    if any(c in FORBIDDEN or ord(c) < 32 for c in name):
+        return "%s에 %s 는 쓸 수 없습니다." % (what, FORBIDDEN)
+    if name.startswith(".") or name.endswith(".") or name.split(".")[0].lower() in RESERVED:
+        return "쓸 수 없는 %s입니다." % what
+    return None
+
+
+def load(path):
+    try:
+        data = json.loads(path.read_text("utf-8"))
+        return Options(
+            packs=[p for p in data.get("packs", []) if p in PACKS],
+            words=[[w, f] for w, f in data.get("words", []) if w and folder_name_problem(f) is None],
+            titles=data.get("titles") is True,
+        )
+    except (OSError, ValueError, TypeError, AttributeError):
+        return Options()
+
+
+def save(path, chosen):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(asdict(chosen)), "utf-8")

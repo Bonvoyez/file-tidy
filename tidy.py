@@ -7,10 +7,14 @@ import stat
 import sys
 import time
 import unicodedata
-from dataclasses import dataclass, field
+from collections import Counter
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from rules import EXTENSION_RULES, INSTALLER_FOLDER, NAME_RULES, REVIEW_FOLDER
+import macdate
+import titles
+from options import Options, folder_name_problem
+from rules import EXTENSION_RULES, INSTALLER_FOLDER, PACKS, REVIEW_FOLDER
 
 APP_DIR = Path(__file__).resolve().parent
 
@@ -36,6 +40,8 @@ class Move:
     folder: str
     reason: str
     identity: tuple = ()
+    name: str = ""       # 옮긴 뒤의 이름 (번호를 붙이기 전)
+    title: str = ""      # 제목 제안. 사용자가 고른 파일만 적용합니다.
 
 
 @dataclass
@@ -99,19 +105,62 @@ def _has_word(name, word):
     return word in name
 
 
-def classify(filename):
-    """(폴더 이름, 이유)를 돌려줍니다. 설치파일을 빼면 이름의 단어가 확장자보다 우선합니다."""
+def classify(filename, chosen=None):
+    """(폴더 이름, 이유). 설치파일 > 직접 추가한 단어 > 켠 묶음 > 확장자 순서입니다."""
+    chosen = chosen or Options()
     name = _normalize(filename)
     stem, ext = os.path.splitext(name)
     by_extension = _EXT_TO_FOLDER.get(ext)
     if by_extension != INSTALLER_FOLDER:
-        for folder, words in NAME_RULES.items():
-            for word in words:
-                if _has_word(stem, word):
-                    return folder, "이름에 '%s'" % word
+        rules = [(folder, word) for word, folder in chosen.words]
+        rules += [
+            (folder, word)
+            for pack, folders in PACKS.items() if pack in chosen.packs
+            for folder, words in folders.items()
+            for word in words
+        ]
+        for folder, word in rules:
+            if _has_word(stem, word):
+                return folder, "이름에 '%s'" % word
     if by_extension:
         return by_extension, "%s 파일" % ext
-    return REVIEW_FOLDER, "분류 규칙 없음"
+    if ext:
+        return REVIEW_FOLDER, "%s는 모르는 종류" % ext
+    return REVIEW_FOLDER, "확장자가 없음"
+
+
+GENERIC_WORDS = {"img", "dsc", "scan", "copy", "final", "screenshot", "kakaotalk", "최종", "수정", "수정본", "복사본", "사본", "다운로드", "무제", "스크린샷", "화면"}
+
+
+def suggest_words(plan, chosen, minimum=3):
+    """파일 이름에 자주 겹치는 단어 [(단어, 파일 수)]. 폴더로 묶을지 물어볼 때 씁니다."""
+    counts = Counter()
+    for move in plan.moves:
+        stem = os.path.splitext(_normalize(move.src.name))[0]
+        counts.update({w for w in re.split(r"[\s_\-()\[\].,+]+", stem) if len(w) >= 2 and not w.isdigit()})
+    used = {_normalize(word) for word, _ in chosen.words}
+    used |= {_normalize(w) for p in chosen.packs for words in PACKS[p].values() for w in words}
+    found = [(w, n) for w, n in counts.most_common() if n >= minimum and w not in used and w not in GENERIC_WORDS]
+    return found[:3]
+
+
+def _is_cloud_only(path):
+    """iCloud·OneDrive에만 있는 파일. 읽으면 내려받게 됩니다."""
+    info = os.lstat(path)
+    # 뒤의 두 값은 윈도우의 '열 때 내려받기', '데이터를 읽을 때 내려받기' 표시입니다.
+    return bool(
+        getattr(info, "st_flags", 0) & MAC_DATALESS
+        or getattr(info, "st_file_attributes", 0) & (0x00040000 | 0x00400000)
+    )
+
+
+def with_title(move, chosen):
+    """제목 제안을 적용한 이동. 폴더도 새 이름 기준으로 다시 정합니다."""
+    folder, why = classify(move.title, chosen)
+    root = move.src.parent
+    if _folder_problem(root / folder):
+        return move
+    return replace(move, name=move.title, folder=folder, reason=why, dst=free_path(root / folder / move.title))
 
 
 def _is_mac_alias(path, info):
@@ -199,8 +248,9 @@ def _folder_problem(folder):
     return None
 
 
-def make_plan(root):
+def make_plan(root, chosen=None):
     """아무것도 바꾸지 않고, 어떤 파일이 어디로 갈지만 계산합니다."""
+    chosen = chosen or Options()
     root = check_root(root)
     plan = Plan(root)
     reserved = set()
@@ -208,18 +258,28 @@ def make_plan(root):
         path = root / name
         reason = skip_reason(path)
         if reason is None:
-            folder, why = classify(name)
+            folder, why = classify(name, chosen)
             reason = _folder_problem(root / folder)
         if reason is not None:
             plan.skipped.append((name, reason))
             continue
         dst = free_path(root / folder / name, reserved)
         reserved.add(_normalize(str(dst)))
-        plan.moves.append(Move(path, dst, folder, why, _identity(path)))
+        title = ""
+        if chosen.titles and not _is_cloud_only(path):
+            title = titles.suggest(path) or ""
+        plan.moves.append(Move(path, dst, folder, why, _identity(path), name, title))
     return plan
 
 
 def move_no_overwrite(src, dst):
+    """덮어쓰지 않고 옮기며, 맥의 '추가된 날짜'는 그대로 둡니다."""
+    added = macdate.get(src)
+    _rename_no_overwrite(src, dst)
+    macdate.put(dst, added)
+
+
+def _rename_no_overwrite(src, dst):
     """dst가 이미 있으면 FileExistsError. 어떤 경우에도 덮어쓰지 않습니다."""
     if os.name == "nt":
         os.rename(src, dst)  # 윈도우의 rename은 덮어쓰지 않습니다.
@@ -274,6 +334,7 @@ def execute(plan):
     log = _history_dir() / ("%020d.jsonl" % max([time.time_ns()] + [n + 1 for n in used]))
     with open(log, "x", encoding="utf-8") as handle:
         _write_line(handle, {"root": str(plan.root), "time": time.time()})
+        made = []
         for index, move in enumerate(plan.moves):
             name = move.src.name
             try:
@@ -284,6 +345,10 @@ def execute(plan):
                 if problem:
                     result.problems.append((name, problem))
                     continue
+                if not os.path.lexists(move.dst.parent):
+                    # "done": -1 은 이전 버전이 이 줄을 무시하게 하기 위한 값입니다.
+                    _write_line(handle, {"done": -1, "made": str(move.dst.parent)})
+                    made.append(str(move.dst.parent))
                 move.dst.parent.mkdir(exist_ok=True)
 
                 def record(dst, move=move, index=index):
@@ -294,18 +359,19 @@ def execute(plan):
                     })
 
                 # 원래 이름을 기준으로 다시 번호를 매깁니다. 'a (1) (1)'처럼 되지 않게.
-                dst = _move_to_free_name(move.src, move.dst.parent / name, record)
+                dst = _move_to_free_name(move.src, move.dst.parent / (move.name or name), record)
                 _write_line(handle, {"done": index})
                 result.moved.append((move.src, dst))
             except OSError as error:
                 result.problems.append((name, "옮기지 못함: %s" % (error.strerror or error)))
     if not result.moved:
+        _remove_empty(made)
         os.replace(log, log.with_suffix(".empty"))
     return result
 
 
 def _read_log(log):
-    header, entries = None, {}
+    header, entries, made = None, {}, []
     with open(log, encoding="utf-8") as handle:
         for line in handle:
             try:
@@ -314,12 +380,30 @@ def _read_log(log):
                 continue  # 저장 도중 꺼져서 잘린 줄
             if "root" in data:
                 header = data
+            elif "made" in data:
+                made.append(data["made"])
             elif "done" in data:
                 if data["done"] in entries:
                     entries[data["done"]]["done"] = True
             else:
                 entries[data["id"]] = data
+    if header:
+        header["made"] = made + header.get("made", [])
     return header, list(entries.values())
+
+
+def _remove_empty(folders):
+    """우리가 만든 폴더 중 빈 것만 지웁니다. 다른 파일이 하나라도 있으면 남습니다."""
+    for folder in map(Path, folders):
+        try:
+            if folder.is_symlink():
+                continue
+            # 맥의 Finder가 저절로 만드는 .DS_Store만 있으면 빈 폴더로 봅니다.
+            if os.listdir(folder) == [".DS_Store"]:
+                os.unlink(folder / ".DS_Store")
+            os.rmdir(folder)  # 비어 있지 않으면 실패합니다.
+        except OSError:
+            pass
 
 
 def last_run(root):
@@ -341,6 +425,46 @@ def _was_moved(entry):
         return True
     # USB 등은 다시 연결하면 파일 번호가 바뀔 수 있어, 크기와 수정 시각이 같으면 인정합니다.
     return list(identity[2:]) == entry.get("stamp")
+
+
+def edited_name(filename, stem):
+    """확장자는 그대로 두고 이름만 바꾼 파일 이름. 쓸 수 없으면 ValueError."""
+    problem = folder_name_problem(stem, 150, "파일 이름")
+    if problem:
+        raise ValueError(problem)
+    return stem + os.path.splitext(filename)[1]
+
+
+def rename(root, path, stem):
+    """정리한 파일의 이름을 고칩니다. 되돌리기 기록도 함께 고쳐, 원래 이름으로 돌아갈 수 있습니다."""
+    path = Path(path)
+    target = path.with_name(edited_name(path.name, stem))
+    run = last_run(root)
+    entry = next((e for e in run["entries"] if e["dst"] == str(path)), None) if run else None
+    if entry is None or not _was_moved(entry):
+        raise ValueError("파일이 옮겨졌거나 바뀌어 이름을 고칠 수 없습니다.")
+    if target == path:
+        return path
+    if os.path.lexists(target):
+        raise ValueError("같은 이름의 파일이 이미 있습니다.")
+    identity = _identity(path)
+    move_no_overwrite(path, target)
+    with open(run["log"], "a", encoding="utf-8") as handle:
+        _write_line(handle, {
+            "id": entry["id"], "src": entry["src"], "dst": str(target),
+            "file": list(identity[:2]), "stamp": list(identity[2:]),
+        })
+        _write_line(handle, {"done": entry["id"]})
+    return target
+
+
+def reveal_command(path, platform=sys.platform):
+    """파일이 있는 곳을 탐색기/Finder로 여는 명령."""
+    if platform == "win32":
+        return 'explorer /select,"%s"' % path  # 윈도우 파일 이름에는 따옴표가 들어갈 수 없습니다.
+    if platform == "darwin":
+        return ["open", "-R", str(path)]
+    return ["xdg-open", str(Path(path).parent)]
 
 
 def undo(root):
@@ -378,5 +502,6 @@ def undo(root):
                     _write_line(handle, {"done": entry["id"]})
         os.replace(temp, log)
     else:
+        _remove_empty(run["header"].get("made", []))
         os.replace(log, log.with_suffix(".undone"))
     return result
