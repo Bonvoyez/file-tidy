@@ -32,7 +32,7 @@ jobs:
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: |
-          pyinstaller --onefile --windowed --name FileTidy app.py
+          pyinstaller --onefile --windowed --name FileTidy --icon assets/icon.ico app.py
           $p = Start-Process dist/FileTidy.exe -ArgumentList "--selftest" -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "selftest timed out" }
           if ($p.ExitCode -ne 0) { throw "selftest failed" }
@@ -42,7 +42,7 @@ jobs:
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: |
-          pyinstaller --windowed --name FileTidy app.py
+          pyinstaller --windowed --name FileTidy --icon assets/icon.icns app.py
           dist/FileTidy.app/Contents/MacOS/FileTidy --selftest
           mkdir out
           ditto -c -k --keepParent dist/FileTidy.app out/FileTidy-mac.zip

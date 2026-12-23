@@ -7,7 +7,6 @@ import stat
 import sys
 import time
 import unicodedata
-from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -112,7 +111,8 @@ def classify(filename, chosen=None):
     stem, ext = os.path.splitext(name)
     by_extension = _EXT_TO_FOLDER.get(ext)
     if by_extension != INSTALLER_FOLDER:
-        rules = [(folder, word) for word, folder in chosen.words]
+        # 긴 단어가 더 구체적이므로 먼저 봅니다.
+        rules = [(folder, word) for word, folder in sorted(chosen.words, key=lambda pair: -len(pair[0]))]
         rules += [
             (folder, word)
             for pack, folders in PACKS.items() if pack in chosen.packs
@@ -132,16 +132,65 @@ def classify(filename, chosen=None):
 GENERIC_WORDS = {"img", "dsc", "scan", "copy", "final", "screenshot", "kakaotalk", "최종", "수정", "수정본", "복사본", "사본", "다운로드", "무제", "스크린샷", "화면"}
 
 
-def suggest_words(plan, chosen, minimum=3):
-    """파일 이름에 자주 겹치는 단어 [(단어, 파일 수)]. 폴더로 묶을지 물어볼 때 씁니다."""
-    counts = Counter()
-    for move in plan.moves:
-        stem = os.path.splitext(_normalize(move.src.name))[0]
-        counts.update({w for w in re.split(r"[\s_\-()\[\].,+]+", stem) if len(w) >= 2 and not w.isdigit()})
-    used = {_normalize(word) for word, _ in chosen.words}
-    used |= {_normalize(w) for p in chosen.packs for words in PACKS[p].values() for w in words}
-    found = [(w, n) for w, n in counts.most_common() if n >= minimum and w not in used and w not in GENERIC_WORDS]
-    return found[:3]
+def _phrases(stem):
+    """단어 경계에서 자른 모든 연속 구절. 'a_b_c'면 a, b, c, a_b, b_c, a_b_c."""
+    spans = [m.span() for m in re.finditer(r"[^\s_\-()\[\].,+]+", stem)]
+    found = set()
+    for first, (start, _) in enumerate(spans):
+        for _, end in spans[first:]:
+            phrase = stem[start:end]
+            words = re.split(r"[\s_\-()\[\].,+]+", phrase)
+            meaningful = any(w not in GENERIC_WORDS and not w.isdigit() and len(w) >= 2 for w in words)
+            if meaningful and folder_name_problem(phrase) is None:
+                found.add(phrase)
+    return found
+
+
+def suggest_words(plan, chosen, minimum=3, limit=4):
+    """파일 이름에 겹치는 구절 [(구절, 파일 수)]. 폴더로 묶을지 물어볼 때 씁니다.
+
+    같은 파일들에 겹치는 구절이 여럿이면 가장 긴 것만 남깁니다.
+    더 짧은 구절은 파일이 더 많이 묶일 때만 따로 보여 줍니다.
+    """
+    used = [_normalize(word) for word, _ in chosen.words]
+    stems = [os.path.splitext(_normalize(m.src.name))[0] for m in plan.moves]
+    files = {}
+    for index, stem in enumerate(stems):
+        for phrase in _phrases(stem):
+            files.setdefault(phrase, set()).add(index)
+    longest = {}
+    for phrase, group in sorted(files.items()):
+        key = frozenset(group)
+        if len(key) >= minimum and len(phrase) > len(longest.get(key, "")):
+            longest[key] = phrase
+    found = []
+    for group, phrase in longest.items():
+        # 내 단어나 켠 묶음이 이미 그만큼 구체적으로 담당하는 파일들이면 묻지 않습니다.
+        covered = all(plan.moves[i].reason.startswith("이름에") for i in group)
+        part_of_used = any(_has_word(word, phrase) for word in used)
+        extends_used = any(_has_word(phrase, word) for word in used)
+        if phrase not in used and not part_of_used and (extends_used or not covered):
+            found.append((phrase, len(group)))
+    found.sort(key=lambda item: (-item[1], -len(item[0]), item[0]))
+    return found[:limit]
+
+
+def suggest_nested(plan, chosen, found):
+    """[(바깥 단어, 바깥 폴더, 안쪽 단어, 안쪽 파일 수)]. 바깥이 파일을 더 많이 묶을 때만."""
+    stems = [os.path.splitext(_normalize(m.src.name))[0] for m in plan.moves]
+    count = lambda word: sum(1 for stem in stems if _has_word(stem, word))
+    outers = [(word, folder) for word, folder in chosen.words if "/" not in folder]
+    outers += [(phrase, phrase) for phrase, _ in found]
+    nested = []
+    for inner, number in found:
+        fits = [
+            (word, folder) for word, folder in outers
+            if _normalize(word) != inner and _has_word(inner, word) and count(word) > number
+        ]
+        if fits:
+            word, folder = max(fits, key=lambda pair: count(pair[0]))
+            nested.append((word, folder, inner, number))
+    return nested
 
 
 def _is_cloud_only(path):
@@ -158,7 +207,7 @@ def with_title(move, chosen):
     """제목 제안을 적용한 이동. 폴더도 새 이름 기준으로 다시 정합니다."""
     folder, why = classify(move.title, chosen)
     root = move.src.parent
-    if _folder_problem(root / folder):
+    if _folder_problem(root, root / folder):
         return move
     return replace(move, name=move.title, folder=folder, reason=why, dst=free_path(root / folder / move.title))
 
@@ -237,7 +286,20 @@ def free_path(target, reserved=()):
     return candidate
 
 
-def _folder_problem(folder):
+def _levels(root, folder):
+    """root 아래에서 folder까지의 폴더들. 바깥쪽부터."""
+    return [p for p in reversed([folder, *folder.parents]) if root in p.parents]
+
+
+def _folder_problem(root, folder):
+    for level in _levels(root, folder):
+        problem = _level_problem(level)
+        if problem:
+            return problem
+    return None
+
+
+def _level_problem(folder):
     if not os.path.lexists(folder):
         return None
     is_junction = getattr(os.lstat(folder), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -259,7 +321,7 @@ def make_plan(root, chosen=None):
         reason = skip_reason(path)
         if reason is None:
             folder, why = classify(name, chosen)
-            reason = _folder_problem(root / folder)
+            reason = _folder_problem(root, root / folder)
         if reason is not None:
             plan.skipped.append((name, reason))
             continue
@@ -341,15 +403,16 @@ def execute(plan):
                 if skip_reason(move.src) is not None or _identity(move.src) != move.identity:
                     result.problems.append((name, "미리보기 이후 파일이 바뀌어 건너뜀"))
                     continue
-                problem = _folder_problem(move.dst.parent)
+                problem = _folder_problem(plan.root, move.dst.parent)
                 if problem:
                     result.problems.append((name, problem))
                     continue
-                if not os.path.lexists(move.dst.parent):
-                    # "done": -1 은 이전 버전이 이 줄을 무시하게 하기 위한 값입니다.
-                    _write_line(handle, {"done": -1, "made": str(move.dst.parent)})
-                    made.append(str(move.dst.parent))
-                move.dst.parent.mkdir(exist_ok=True)
+                for level in _levels(plan.root, move.dst.parent):
+                    if not os.path.lexists(level):
+                        # "done": -1 은 이전 버전이 이 줄을 무시하게 하기 위한 값입니다.
+                        _write_line(handle, {"done": -1, "made": str(level)})
+                        made.append(str(level))
+                        level.mkdir(exist_ok=True)
 
                 def record(dst, move=move, index=index):
                     _write_line(handle, {
@@ -394,7 +457,8 @@ def _read_log(log):
 
 def _remove_empty(folders):
     """우리가 만든 폴더 중 빈 것만 지웁니다. 다른 파일이 하나라도 있으면 남습니다."""
-    for folder in map(Path, folders):
+    # 안쪽 폴더부터 지워야 바깥 폴더가 비게 됩니다.
+    for folder in sorted(map(Path, folders), key=lambda p: len(p.parts), reverse=True):
         try:
             if folder.is_symlink():
                 continue
@@ -482,7 +546,7 @@ def undo(root):
                     reason = "다른 파일로 바뀌어 있어 그대로 둠" if os.path.lexists(dst) else "파일이 옮겨졌거나 없어져 되돌리지 못함"
                     result.problems.append((src.name, reason))
                 continue
-            src.parent.mkdir(exist_ok=True)
+            src.parent.mkdir(parents=True, exist_ok=True)
             restored = _move_to_free_name(dst, src)
             result.moved.append((dst, restored))
             if restored.name != src.name:

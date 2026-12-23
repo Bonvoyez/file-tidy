@@ -129,6 +129,55 @@ class TidyTest(unittest.TestCase):
             self.write(name)
         self.assertEqual(tidy.suggest_words(tidy.make_plan(self.root), options.Options()), [("통계학", 3)])
 
+    def test_suggest_longest_shared_phrase(self):
+        for tail in ["aaa1", "bbb2", "ccc3"]:
+            self.write("Gemini_Generated_Image_%s.png" % tail)
+        found = tidy.suggest_words(tidy.make_plan(self.root), options.Options())
+        self.assertEqual(found, [("gemini_generated_image", 3)])
+
+    def test_shorter_phrase_shown_only_when_it_groups_more(self):
+        for tail in ["a1", "b2", "c3"]:
+            self.write("Gemini_Generated_Image_%s.png" % tail)
+        self.write("Gemini_chat.txt")
+        found = tidy.suggest_words(tidy.make_plan(self.root), options.Options())
+        self.assertEqual(found, [("gemini", 4), ("gemini_generated_image", 3)])
+
+    def test_nested_folders_and_undo(self):
+        for tail in ["a1", "b2", "c3"]:
+            self.write("Gemini_Generated_Image_%s.png" % tail)
+        self.write("Gemini_chat.txt")
+        before = snapshot(self.root)
+        plan = tidy.make_plan(self.root)
+        found = tidy.suggest_words(plan, options.Options())
+        nested = tidy.suggest_nested(plan, options.Options(), found)
+        self.assertEqual(nested, [("gemini", "gemini", "gemini_generated_image", 3)])
+        chosen = options.Options(words=[["gemini", "gemini"], ["gemini_generated_image", "gemini/gemini_generated_image"]])
+        self.assertEqual(tidy.execute(tidy.make_plan(self.root, chosen)).problems, [])
+        self.assertTrue((self.root / "gemini/gemini_generated_image/Gemini_Generated_Image_a1.png").is_file())
+        self.assertTrue((self.root / "gemini/Gemini_chat.txt").is_file())
+        tidy.undo(self.root)
+        self.assertEqual(snapshot(self.root), before)
+        self.assertFalse((self.root / "gemini").exists())
+
+    def test_nested_offered_under_existing_word(self):
+        for tail in ["a1", "b2", "c3"]:
+            self.write("Gemini_Generated_Image_%s.png" % tail)
+        self.write("Gemini_chat.txt")
+        chosen = options.Options(words=[["gemini", "채팅"]])
+        plan = tidy.make_plan(self.root, chosen)
+        nested = tidy.suggest_nested(plan, chosen, tidy.suggest_words(plan, chosen))
+        self.assertEqual(nested, [("gemini", "채팅", "gemini_generated_image", 3)])
+
+    def test_folder_depth_limit(self):
+        self.assertIsNone(options.folder_path_problem("a/b"))
+        for bad in ["a/b/c", "a/..", "/a", "a/"]:
+            self.assertIsNotNone(options.folder_path_problem(bad), bad)
+
+    def test_longer_own_word_wins(self):
+        chosen = options.Options(words=[["gemini", "채팅"], ["gemini_generated_image", "그림"]])
+        self.assertEqual(tidy.classify("Gemini_Generated_Image_a.png", chosen)[0], "그림")
+        self.assertEqual(tidy.classify("Gemini_chat.txt", chosen)[0], "채팅")
+
     def test_title_suggestion_rename_and_undo(self):
         self.write("무제.txt", "# 가을 여행/계획\n본문")
         self.write("회의록.txt", "다른 첫 줄")

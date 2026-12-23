@@ -125,6 +125,8 @@ class App:
         ttk.Button(row, text="삭제", command=self.remove_word).pack(side="left")
         self.suggestions = ttk.Frame(box)
         self.suggestions.pack(fill="x", pady=(6, 0))
+        self.nested = ttk.Frame(box)
+        self.nested.pack(fill="x")
         self._list_words()
 
     def _list_words(self):
@@ -144,13 +146,24 @@ class App:
     def add_word(self, word=None, folder=None):
         word = (word or self.word.get()).strip()
         folder = (folder or self.word_folder.get()).strip() or word
-        problem = "단어를 적어 주세요." if not word else options.folder_name_problem(folder)
+        problem = "단어를 적어 주세요." if not word else options.folder_path_problem(folder)
         if problem:
             messagebox.showerror("추가할 수 없습니다", problem)
             return
         self.chosen.words = [p for p in self.chosen.words if p[0] != word] + [[word, folder]]
         self.word.set("")
         self.word_folder.set("")
+        self._list_words()
+        self.changed()
+
+    def add_nested(self, outer, outer_folder, inner):
+        """바깥 폴더와 그 안의 폴더를 한 번에 추가합니다."""
+        pairs = [[outer, outer_folder], [inner, "%s/%s" % (outer_folder, inner)]]
+        problem = options.folder_path_problem(pairs[1][1])
+        if problem:
+            messagebox.showerror("추가할 수 없습니다", problem)
+            return
+        self.chosen.words = [p for p in self.chosen.words if p[0] not in (outer, inner)] + pairs
         self._list_words()
         self.changed()
 
@@ -261,9 +274,10 @@ class App:
         """moved: [(원래 이름, 지금 위치)]. 이름이 바뀐 것을 위에 보여 줍니다."""
         self.results.delete(*self.results.get_children())
         self.result_rows = {}
+        root = Path(self.folder).resolve()
         for old, path in sorted(moved, key=lambda pair: pair[0] == pair[1].name):
             note = "이름 바뀜" if old != path.name else ""
-            item = self.results.insert("", "end", text=old, values=(path.name, path.parent.name, note))
+            item = self.results.insert("", "end", text=old, values=(path.name, path.parent.relative_to(root).as_posix() if root in path.parents[1:] else path.parent.name, note))
             self.result_rows[item] = path
         for name, reason in problems:
             self.results.insert("", "end", text=name, values=("", "", reason))
@@ -285,8 +299,9 @@ class App:
                 self.tabs.select(0)
         self.folder = Path(folder)
         self.rows = {}
-        for child in self.suggestions.winfo_children():
+        for child in self.suggestions.winfo_children() + self.nested.winfo_children():
             child.destroy()
+        self.nested.configure(height=1)  # 버튼이 없어지면 자리를 줄입니다.
         self.plan = None
         self.tree.delete(*self.tree.get_children())
         self.tidy_button.state(["disabled"])
@@ -317,10 +332,15 @@ class App:
         self._count()
         words = tidy.suggest_words(self.plan, self.chosen)
         if words:
-            ttk.Label(self.suggestions, text="자주 겹치는 단어로 묶기:").pack(side="left")
+            ttk.Label(self.suggestions, text="겹치는 이름으로 묶기:").pack(side="left")
             for word, count in words:
                 ttk.Button(self.suggestions, text="%s (%d개)" % (word, count),
                            command=lambda w=word: self.add_word(w, w)).pack(side="left", padx=(6, 0))
+        for outer, folder, inner, count in tidy.suggest_nested(self.plan, self.chosen, words):
+            row = ttk.Frame(self.nested)
+            row.pack(anchor="w", pady=(4, 0))
+            ttk.Button(row, text="%s 폴더 안에 %s 만들기 (%d개)" % (folder, inner, count),
+                       command=lambda o=outer, f=folder, i=inner: self.add_nested(o, f, i)).pack(side="left")
         if can_undo:
             self.undo_button.state(["!disabled"])
 

@@ -27,12 +27,24 @@ def folder_name_problem(name, limit=50, what="폴더 이름"):
     return None
 
 
+def folder_path_problem(path):
+    """'폴더' 또는 '바깥/안쪽' 두 단계까지. 쓸 수 없으면 이유를, 괜찮으면 None."""
+    parts = path.split("/")
+    if len(parts) > 2:
+        return "폴더는 두 단계까지만 만들 수 있습니다."
+    for part in parts:
+        problem = folder_name_problem(part)
+        if problem:
+            return problem
+    return None
+
+
 def load(path):
     try:
         data = json.loads(path.read_text("utf-8"))
         return Options(
             packs=[p for p in data.get("packs", []) if p in PACKS],
-            words=[[w, f] for w, f in data.get("words", []) if w and folder_name_problem(f) is None],
+            words=[[w, f] for w, f in data.get("words", []) if w and folder_path_problem(f) is None],
             titles=data.get("titles") is True,
         )
     except (OSError, ValueError, TypeError, AttributeError):
