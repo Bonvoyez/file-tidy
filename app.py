@@ -16,7 +16,7 @@ import options
 import tidy
 from i18n import tr
 from rules import PACKS
-from sample import fill_sample, make_sample, practice_folder
+from sample import fill_sample, is_practice, make_sample, practice_folder
 
 
 class App:
@@ -118,11 +118,32 @@ class App:
         page.columnconfigure(0, weight=1)
         return tree
 
+    def _use_settings(self, folder):
+        """연습용 폴더의 체크와 내 단어는 실제 폴더의 설정과 따로 저장합니다."""
+        name = "settings-practice.json" if is_practice(tidy.state_dir(), folder) else "settings.json"
+        path = tidy.state_dir() / name
+        if path == self.settings:
+            return
+        self.settings = path
+        self.chosen = options.load(path)
+        self.chosen.lang = i18n.lang
+        self.titles.set(self.chosen.titles)
+        for pack, value in self.packs.items():
+            value.set(pack in self.chosen.packs)
+        self._list_words()
+
     def switch_language(self):
         """화면을 다른 언어로 다시 그립니다. 이미 만든 폴더 이름은 바꾸지 않습니다."""
         self.chosen.lang = "en" if i18n.lang == "ko" else "ko"
         i18n.set_language(self.chosen.lang)
-        self._save()
+        # 언어는 앱 전체 설정이라 항상 기본 설정 파일에 저장합니다.
+        main = tidy.state_dir() / "settings.json"
+        shared = options.load(main)
+        shared.lang = self.chosen.lang
+        try:
+            options.save(main, shared)
+        except OSError:
+            pass
         folder, self.folder, self.plan = self.folder, None, None
         self.rows, self.result_rows = {}, {}
         self.frame.destroy()
@@ -330,6 +351,7 @@ class App:
                 self.summary.set(tr("아직 정리한 것이 없습니다."))
                 self.tabs.select(0)
         self.folder = Path(folder)
+        self._use_settings(self.folder)
         if self.folder == practice_folder(tidy.state_dir(), create=False):
             self.practice_bar.pack(fill="x", pady=(4, 0), before=self.options_box)
         else:

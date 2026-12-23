@@ -29,7 +29,7 @@ The app is not code-signed, so your computer warns you the first time. Make sure
 
 ## How to use
 
-1. Try **Practice folder** first. It holds fake files that you can add, delete and edit; your changes are kept.
+1. Try **Practice folder** first. It holds fake files that you can add, delete and edit; your changes are kept. Rules you choose there don't apply to your real folders.
 2. Pick a folder: **Downloads**, **Desktop** or **Other folder…**.
 3. Check the **Preview** tab.
 4. Press **③ Tidy**.

@@ -41,6 +41,11 @@ def make_sample():
     return folder
 
 
+def is_practice(state, folder):
+    """연습용 폴더(언어별 두 곳)인지."""
+    return Path(folder) in (state / "practice", state / "연습용")
+
+
 def practice_folder(state, create=True):
     """사용자가 마음대로 고쳐 볼 수 있는 연습용 폴더. 다음에 열어도 그대로입니다."""
     folder = state / ("practice" if i18n.lang == "en" else "연습용")
