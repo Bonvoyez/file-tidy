@@ -32,8 +32,10 @@ class App:
         self.settings = tidy.state_dir() / "settings.json"
         self.chosen = options.load(self.settings)
         i18n.set_language(self.chosen.lang)
-        window.geometry("920x820")
-        window.minsize(820, 680)
+        # 작은 화면(1366x768 등)에서는 아래 버튼이 작업 표시줄에 가리지 않게 낮춥니다.
+        height = min(820, window.winfo_screenheight() - 110)
+        window.geometry("920x%d+40+10" % height)
+        window.minsize(820, min(680, height))
         self._build()
 
     def _build(self):
