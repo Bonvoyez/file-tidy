@@ -1,0 +1,369 @@
+"""정리/되돌리기 핵심 기능. 표준 라이브러리만 쓰며 네트워크를 사용하지 않습니다."""
+
+import json
+import os
+import re
+import stat
+import sys
+import time
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from rules import EXTENSION_RULES, INSTALLER_FOLDER, NAME_RULES, REVIEW_FOLDER
+
+APP_DIR = Path(__file__).resolve().parent
+
+PARTIAL_SUFFIXES = (
+    ".crdownload", ".part", ".partial", ".download", ".opdownload",
+    ".tmp", ".!ut", ".bc!", ".aria2", ".ytdl",
+)
+SHORTCUT_SUFFIXES = (".lnk", ".url", ".webloc", ".desktop")
+SYSTEM_NAMES = ("desktop.ini", "thumbs.db")
+
+_EXT_TO_FOLDER = {
+    "." + ext: folder for folder, exts in EXTENSION_RULES.items() for ext in exts.split()
+}
+
+MAC_DATALESS = 0x40000000  # iCloud에만 있고 이 컴퓨터에는 내용이 없는 파일
+
+
+@dataclass
+class Move:
+    src: Path
+    dst: Path
+    folder: str
+    reason: str
+    identity: tuple = ()
+
+
+@dataclass
+class Plan:
+    root: Path
+    moves: list = field(default_factory=list)
+    skipped: list = field(default_factory=list)  # (이름, 이유)
+
+
+@dataclass
+class Result:
+    moved: list = field(default_factory=list)     # (원래 위치, 새 위치)
+    problems: list = field(default_factory=list)  # (이름, 이유)
+
+
+def state_dir():
+    """되돌리기 기록을 두는 곳."""
+    return Path(os.environ.get("FILE_TIDY_HOME") or Path.home() / ".file-tidy")
+
+
+def standard_folder(kind):
+    """'Downloads' 또는 'Desktop'의 실제 위치. 윈도우는 OneDrive 등으로 옮겨졌을 수 있습니다."""
+    if sys.platform == "win32":
+        import winreg
+
+        value = {"Desktop": "Desktop", "Downloads": "{374DE290-123F-4565-9164-39C4925E467B}"}[kind]
+        key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+                return Path(os.path.expandvars(winreg.QueryValueEx(handle, value)[0]))
+        except OSError:
+            pass
+    return Path.home() / kind
+
+
+def check_root(root):
+    """정리하면 안 되는 폴더면 ValueError."""
+    root = Path(root).resolve()
+    if not root.is_dir():
+        raise ValueError("폴더를 찾을 수 없습니다.")
+    home = Path.home().resolve()
+    if root == home or root in home.parents or root == Path(root.anchor):
+        raise ValueError("홈 폴더나 드라이브 전체는 정리할 수 없습니다. 그 안의 폴더를 골라 주세요.")
+    return root
+
+
+def _normalize(name):
+    # 맥은 한글 파일 이름을 자모 분리(NFD) 형태로 주는 경우가 있어 합쳐서 비교합니다.
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _has_word(name, word):
+    word = _normalize(word)
+    if word.isascii():
+        return re.search(r"(?<![a-z])" + re.escape(word) + r"(?![a-z])", name) is not None
+    return word in name
+
+
+def classify(filename):
+    """(폴더 이름, 이유)를 돌려줍니다. 설치파일을 빼면 이름의 단어가 확장자보다 우선합니다."""
+    name = _normalize(filename)
+    stem, ext = os.path.splitext(name)
+    by_extension = _EXT_TO_FOLDER.get(ext)
+    if by_extension != INSTALLER_FOLDER:
+        for folder, words in NAME_RULES.items():
+            for word in words:
+                if _has_word(stem, word):
+                    return folder, "이름에 '%s'" % word
+    if by_extension:
+        return by_extension, "%s 파일" % ext
+    return REVIEW_FOLDER, "분류 규칙 없음"
+
+
+def _is_mac_alias(path, info):
+    if sys.platform != "darwin" or info.st_size > 1_000_000:
+        return False
+    if getattr(info, "st_flags", 0) & MAC_DATALESS:
+        return False  # 읽으면 iCloud에서 내려받게 되므로 읽지 않습니다.
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(12)
+    except OSError:
+        return False
+    return head[:4] == b"book" and head[8:12] == b"mark"
+
+
+def skip_reason(path):
+    """건드리지 말아야 하면 이유를, 옮겨도 되면 None."""
+    path = Path(path)
+    name = path.name
+    lower = name.lower()
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return "읽을 수 없음"
+    attributes = getattr(info, "st_file_attributes", 0)
+    hidden_bits = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
+    if (
+        name.startswith(".")
+        or name.startswith("~$")
+        or lower in SYSTEM_NAMES
+        or attributes & hidden_bits
+        or getattr(info, "st_flags", 0) & getattr(stat, "UF_HIDDEN", 0x8000)
+    ):
+        return "숨김 파일"
+    if stat.S_ISLNK(info.st_mode) or lower.endswith(SHORTCUT_SUFFIXES):
+        return "바로가기"
+    if lower.endswith(PARTIAL_SUFFIXES):
+        return "내려받는 중인 파일"
+    if stat.S_ISDIR(info.st_mode):
+        return "폴더"
+    if not stat.S_ISREG(info.st_mode):
+        return "일반 파일이 아님"
+    # 파이어폭스 등은 빈 '파일.pdf'와 '파일.pdf.part'를 함께 만듭니다.
+    if any(os.path.lexists(str(path) + suffix) for suffix in PARTIAL_SUFFIXES):
+        return "내려받는 중인 파일"
+    if path.parent.resolve() == APP_DIR:
+        return "정리 도구 자신의 파일"
+    if _is_mac_alias(path, info):
+        return "바로가기"
+    return None
+
+
+def _identity(path):
+    info = os.lstat(path)
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def _numbered(name, number):
+    stem, ext = os.path.splitext(name)
+    if stem.lower().endswith(".tar"):
+        stem, ext = stem[:-4], stem[-4:] + ext
+    return "%s (%d)%s" % (stem, number, ext)
+
+
+def free_path(target, reserved=()):
+    """겹치지 않는 이름. 이미 있으면 '이름 (1).확장자' 식으로 바꿉니다."""
+    candidate, number = target, 0
+    while os.path.lexists(candidate) or _normalize(str(candidate)) in reserved:
+        number += 1
+        candidate = target.with_name(_numbered(target.name, number))
+    return candidate
+
+
+def _folder_problem(folder):
+    if not os.path.lexists(folder):
+        return None
+    is_junction = getattr(os.lstat(folder), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    if folder.is_symlink() or is_junction and folder.resolve() != folder.absolute():
+        return "'%s'이(가) 바로가기라서 옮기지 않음" % folder.name
+    if not folder.is_dir():
+        return "'%s'이라는 파일이 있어 폴더를 만들 수 없음" % folder.name
+    return None
+
+
+def make_plan(root):
+    """아무것도 바꾸지 않고, 어떤 파일이 어디로 갈지만 계산합니다."""
+    root = check_root(root)
+    plan = Plan(root)
+    reserved = set()
+    for name in sorted(os.listdir(root), key=_normalize):
+        path = root / name
+        reason = skip_reason(path)
+        if reason is None:
+            folder, why = classify(name)
+            reason = _folder_problem(root / folder)
+        if reason is not None:
+            plan.skipped.append((name, reason))
+            continue
+        dst = free_path(root / folder / name, reserved)
+        reserved.add(_normalize(str(dst)))
+        plan.moves.append(Move(path, dst, folder, why, _identity(path)))
+    return plan
+
+
+def move_no_overwrite(src, dst):
+    """dst가 이미 있으면 FileExistsError. 어떤 경우에도 덮어쓰지 않습니다."""
+    if os.name == "nt":
+        os.rename(src, dst)  # 윈도우의 rename은 덮어쓰지 않습니다.
+        return
+    # 맥의 rename은 덮어쓰므로, 덮어쓰지 않는 link로 먼저 새 이름을 만듭니다.
+    try:
+        os.link(src, dst)
+    except FileExistsError:
+        raise
+    except OSError:
+        # link를 지원하지 않는 디스크(USB의 exFAT 등)
+        if os.path.lexists(dst):
+            raise FileExistsError(str(dst))
+        os.rename(src, dst)
+        return
+    try:
+        os.unlink(src)
+    except OSError:
+        os.unlink(dst)  # 방금 만든 두 번째 이름만 취소. 원본은 그대로입니다.
+        raise
+
+
+def _move_to_free_name(src, wanted, before_move=lambda dst: None):
+    for _ in range(100):
+        dst = free_path(wanted)
+        before_move(dst)
+        try:
+            move_no_overwrite(src, dst)
+            return dst
+        except FileExistsError:
+            continue
+    raise FileExistsError(str(wanted))
+
+
+def _history_dir():
+    return state_dir() / "history"
+
+
+def _write_line(handle, data):
+    handle.write(json.dumps(data) + "\n")
+    handle.flush()
+
+
+def execute(plan):
+    """미리보기에 나온 파일만 옮깁니다. 옮기기 전에 먼저 기록을 남깁니다."""
+    result = Result()
+    if not plan.moves:
+        return result
+    _history_dir().mkdir(parents=True, exist_ok=True)
+    # 파일 이름 순서 = 정리한 순서. 윈도우 시계가 같은 값을 줘도 겹치지 않게 합니다.
+    used = [int(p.stem) for p in _history_dir().iterdir() if p.stem.isdigit()]
+    log = _history_dir() / ("%020d.jsonl" % max([time.time_ns()] + [n + 1 for n in used]))
+    with open(log, "x", encoding="utf-8") as handle:
+        _write_line(handle, {"root": str(plan.root), "time": time.time()})
+        for index, move in enumerate(plan.moves):
+            name = move.src.name
+            try:
+                if skip_reason(move.src) is not None or _identity(move.src) != move.identity:
+                    result.problems.append((name, "미리보기 이후 파일이 바뀌어 건너뜀"))
+                    continue
+                problem = _folder_problem(move.dst.parent)
+                if problem:
+                    result.problems.append((name, problem))
+                    continue
+                move.dst.parent.mkdir(exist_ok=True)
+
+                def record(dst, move=move, index=index):
+                    _write_line(handle, {
+                        "id": index, "src": str(move.src), "dst": str(dst),
+                        "file": list(move.identity[:2]),
+                    })
+
+                # 원래 이름을 기준으로 다시 번호를 매깁니다. 'a (1) (1)'처럼 되지 않게.
+                dst = _move_to_free_name(move.src, move.dst.parent / name, record)
+                _write_line(handle, {"done": index})
+                result.moved.append((move.src, dst))
+            except OSError as error:
+                result.problems.append((name, "옮기지 못함: %s" % (error.strerror or error)))
+    if not result.moved:
+        os.replace(log, log.with_suffix(".empty"))
+    return result
+
+
+def _read_log(log):
+    header, entries = None, {}
+    with open(log, encoding="utf-8") as handle:
+        for line in handle:
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue  # 저장 도중 꺼져서 잘린 줄
+            if "root" in data:
+                header = data
+            elif "done" in data:
+                if data["done"] in entries:
+                    entries[data["done"]]["done"] = True
+            else:
+                entries[data["id"]] = data
+    return header, list(entries.values())
+
+
+def last_run(root):
+    """이 폴더에서 되돌릴 수 있는 가장 최근 정리. 없으면 None."""
+    root = str(Path(root).resolve())
+    for log in sorted(_history_dir().glob("*.jsonl"), reverse=True):
+        header, entries = _read_log(log)
+        if header and header["root"] == root and entries:
+            return {"log": log, "time": header["time"], "header": header, "entries": entries}
+    return None
+
+
+def _was_moved(entry):
+    if not os.path.lexists(entry["dst"]):
+        return False
+    if entry.get("done"):
+        return True
+    # 도중에 꺼진 경우: 같은 파일이 맞을 때만 옮겨진 것으로 봅니다.
+    return list(_identity(entry["dst"])[:2]) == entry["file"]
+
+
+def undo(root):
+    """가장 최근 정리를 되돌립니다. 원래 이름이 그새 생겼으면 번호를 붙입니다."""
+    result = Result()
+    run = last_run(root)
+    if run is None:
+        return result
+    remaining = []
+    for entry in reversed(run["entries"]):
+        src, dst = Path(entry["src"]), Path(entry["dst"])
+        try:
+            if not _was_moved(entry):
+                if not os.path.lexists(src):
+                    result.problems.append((src.name, "파일이 옮겨졌거나 없어져 되돌리지 못함"))
+                continue
+            src.parent.mkdir(exist_ok=True)
+            restored = _move_to_free_name(dst, src)
+            result.moved.append((dst, restored))
+            if restored.name != src.name:
+                result.problems.append((src.name, "같은 이름이 있어 '%s'(으)로 되돌림" % restored.name))
+        except OSError as error:
+            remaining.append(entry)  # 열려 있는 파일 등은 다시 시도할 수 있게 남깁니다.
+            result.problems.append((src.name, "되돌리지 못함: %s" % (error.strerror or error)))
+    log = run["log"]
+    if remaining:
+        temp = log.with_suffix(".writing")
+        with open(temp, "w", encoding="utf-8") as handle:
+            _write_line(handle, run["header"])
+            for entry in reversed(remaining):
+                done = entry.pop("done", False)
+                _write_line(handle, entry)
+                if done:
+                    _write_line(handle, {"done": entry["id"]})
+        os.replace(temp, log)
+    else:
+        os.replace(log, log.with_suffix(".undone"))
+    return result
