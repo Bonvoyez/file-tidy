@@ -20,6 +20,7 @@ PARTIAL_SUFFIXES = (
 )
 SHORTCUT_SUFFIXES = (".lnk", ".url", ".webloc", ".desktop")
 SYSTEM_NAMES = ("desktop.ini", "thumbs.db")
+PROJECT_MARKERS = (".git", ".hg", ".svn")  # 이 표시가 있으면 코드 프로젝트
 
 _EXT_TO_FOLDER = {
     "." + ext: folder for folder, exts in EXTENSION_RULES.items() for ext in exts.split()
@@ -78,6 +79,11 @@ def check_root(root):
     home = Path.home().resolve()
     if root == home or root in home.parents or root == Path(root.anchor):
         raise ValueError("홈 폴더나 드라이브 전체는 정리할 수 없습니다. 그 안의 폴더를 골라 주세요.")
+    for folder in (root, *root.parents):
+        if folder == home:
+            break  # 홈 폴더 자체를 git으로 관리하는 경우는 막지 않습니다.
+        if any(os.path.lexists(folder / marker) for marker in PROJECT_MARKERS):
+            raise ValueError("코드 프로젝트 폴더는 정리할 수 없습니다. 파일을 옮기면 프로젝트가 깨질 수 있습니다.")
     return root
 
 
@@ -152,6 +158,9 @@ def skip_reason(path):
     if any(os.path.lexists(str(path) + suffix) for suffix in PARTIAL_SUFFIXES):
         return "내려받는 중인 파일"
     if path.parent.resolve() == APP_DIR:
+        return "정리 도구 자신의 파일"
+    # 앱(.exe)으로 만든 경우, 다운로드 폴더에 둔 자기 자신을 옮기지 않습니다.
+    if getattr(sys, "frozen", False) and path.resolve() == Path(sys.executable).resolve():
         return "정리 도구 자신의 파일"
     if _is_mac_alias(path, info):
         return "바로가기"
@@ -281,6 +290,7 @@ def execute(plan):
                     _write_line(handle, {
                         "id": index, "src": str(move.src), "dst": str(dst),
                         "file": list(move.identity[:2]),
+                        "stamp": list(move.identity[2:]),
                     })
 
                 # 원래 이름을 기준으로 다시 번호를 매깁니다. 'a (1) (1)'처럼 되지 않게.
@@ -323,12 +333,14 @@ def last_run(root):
 
 
 def _was_moved(entry):
+    """기록의 새 위치에 우리가 옮긴 바로 그 파일이 있으면 True."""
     if not os.path.lexists(entry["dst"]):
         return False
-    if entry.get("done"):
+    identity = _identity(entry["dst"])
+    if list(identity[:2]) == entry["file"]:
         return True
-    # 도중에 꺼진 경우: 같은 파일이 맞을 때만 옮겨진 것으로 봅니다.
-    return list(_identity(entry["dst"])[:2]) == entry["file"]
+    # USB 등은 다시 연결하면 파일 번호가 바뀔 수 있어, 크기와 수정 시각이 같으면 인정합니다.
+    return list(identity[2:]) == entry.get("stamp")
 
 
 def undo(root):
@@ -343,7 +355,8 @@ def undo(root):
         try:
             if not _was_moved(entry):
                 if not os.path.lexists(src):
-                    result.problems.append((src.name, "파일이 옮겨졌거나 없어져 되돌리지 못함"))
+                    reason = "다른 파일로 바뀌어 있어 그대로 둠" if os.path.lexists(dst) else "파일이 옮겨졌거나 없어져 되돌리지 못함"
+                    result.problems.append((src.name, reason))
                 continue
             src.parent.mkdir(exist_ok=True)
             restored = _move_to_free_name(dst, src)

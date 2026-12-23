@@ -1,0 +1,53 @@
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+          - os: macos-latest
+            name: mac-apple-silicon
+          - os: macos-15-intel
+            name: mac-intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m unittest -v
+      - run: python -m pip install "pyinstaller>=6,<7"
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          pyinstaller --onefile --windowed --name FileTidy app.py
+          $p = Start-Process dist/FileTidy.exe -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "selftest timed out" }
+          if ($p.ExitCode -ne 0) { throw "selftest failed" }
+          mkdir out
+          copy dist/FileTidy.exe out/
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          pyinstaller --windowed --name FileTidy app.py
+          dist/FileTidy.app/Contents/MacOS/FileTidy --selftest
+          mkdir out
+          ditto -c -k --keepParent dist/FileTidy.app out/FileTidy-mac.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileTidy-${{ matrix.name }}
+          path: out/

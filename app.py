@@ -1,5 +1,9 @@
 """파일 정리 도구 화면. 실행: python3 app.py"""
 
+import os
+import shutil
+import sys
+import tempfile
 import time
 import tkinter as tk
 from pathlib import Path
@@ -147,7 +151,27 @@ class App:
         messagebox.showinfo("되돌리기 완료", message)
 
 
+def selftest():
+    """만든 앱이 그 컴퓨터에서 도는지 연습용 폴더로 확인합니다. 성공하면 0."""
+    with tempfile.TemporaryDirectory() as state:
+        os.environ["FILE_TIDY_HOME"] = state
+        window = tk.Tk()
+        app = App(window)
+        folder = make_sample()
+        try:
+            app.show(folder)
+            window.update()
+            moved = len(tidy.execute(app.plan).moved)
+            restored = len(tidy.undo(folder).moved)
+        finally:
+            shutil.rmtree(folder)
+            window.destroy()
+    return 0 if moved and moved == restored else 1
+
+
 def main():
+    if "--selftest" in sys.argv:
+        sys.exit(selftest())
     window = tk.Tk()
     App(window)
     window.mainloop()

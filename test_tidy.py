@@ -193,6 +193,33 @@ class TidyTest(unittest.TestCase):
         os.chflags(self.write("hidden.txt"), 0x8000)
         self.assertEqual(tidy.make_plan(self.root).moves, [])
 
+    def test_undo_leaves_replaced_file(self):
+        self.write("a.jpg", "원본")
+        tidy.execute(tidy.make_plan(self.root))
+        (self.root / "사진/a.jpg").rename(self.root.parent / "치워 둔 것.jpg")
+        self.write("사진/a.jpg", "전혀 다른 파일")
+        result = tidy.undo(self.root)
+        self.assertEqual((result.moved, len(result.problems)), ([], 1))
+        self.assertEqual((self.root / "사진/a.jpg").read_text("utf-8"), "전혀 다른 파일")
+
+    def test_undo_restores_edited_file(self):
+        self.write("a.txt")
+        tidy.execute(tidy.make_plan(self.root))
+        self.write("문서/a.txt", "옮긴 뒤에 고친 내용")
+        self.assertEqual(len(tidy.undo(self.root).moved), 1)
+
+    def test_project_folder_is_refused(self):
+        self.write(".git/HEAD")
+        self.write("src/main.py")
+        for folder in (self.root, self.root / "src"):
+            with self.assertRaises(ValueError):
+                tidy.make_plan(folder)
+
+    def test_packaged_app_does_not_move_itself(self):
+        exe = self.write("FileTidy.exe")
+        with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "executable", str(exe)):
+            self.assertEqual(tidy.make_plan(self.root).moves, [])
+
     def test_home_folder_is_refused(self):
         with self.assertRaises(ValueError):
             tidy.make_plan(Path.home())
