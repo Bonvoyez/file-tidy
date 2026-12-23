@@ -1,0 +1,27 @@
+name: screenshot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pillow
+      - name: Capture at two screen sizes
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python tools/screenshot.py shots 1920x1080
+          Set-DisplayResolution -Width 1366 -Height 768 -Force
+          python tools/screenshot.py shots 1366x768
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
