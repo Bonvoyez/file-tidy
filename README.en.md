@@ -22,10 +22,10 @@ A desktop app that moves the files piling up in your Downloads folder or Desktop
 
 ## First launch
 
-The app is not code-signed, so your computer warns you the first time. Make sure you downloaded it from this repository.
+The app has no paid Apple or Microsoft signature, so your computer warns you the first time. Make sure you downloaded it from this repository. All the code is here to read.
 
 - **Windows:** on "Windows protected your PC", choose `More info` > `Run anyway`.
-- **Mac:** unzip, move `FileTidy.app` to Applications and open it. If blocked, go to **System Settings > Privacy & Security** and choose `Open Anyway`. Allow folder access when asked.
+- **Mac:** unzip, move `FileTidy.app` to Applications and open it. If blocked, press `Done` (not `Move to Trash`), then go to **System Settings > Privacy & Security** and choose `Open Anyway`. Allow folder access when asked.
 
 ## How to use
 
