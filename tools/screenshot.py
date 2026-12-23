@@ -17,6 +17,7 @@ import tidy  # noqa: E402
 out, label = Path(sys.argv[1]), sys.argv[2]
 out.mkdir(exist_ok=True)
 window = tk.Tk()
+app.set_window_icon(window)
 screen = app.App(window)
 
 

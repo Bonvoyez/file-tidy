@@ -32,7 +32,7 @@ jobs:
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: |
-          pyinstaller --onefile --windowed --name FileTidy --icon assets/icon.ico app.py
+          pyinstaller --onefile --windowed --name FileTidy --icon assets/icon.ico --add-data "assets/icon.ico:assets" app.py
           $p = Start-Process dist/FileTidy.exe -ArgumentList "--selftest" -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "selftest timed out" }
           if ($p.ExitCode -ne 0) { throw "selftest failed" }

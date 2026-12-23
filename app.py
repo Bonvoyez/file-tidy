@@ -553,13 +553,29 @@ def selftest():
         finally:
             shutil.rmtree(folder)
             window.destroy()
+    if sys.platform == "win32" and not WINDOW_ICON.is_file():
+        return 1  # 빌드에서 아이콘 파일이 빠졌습니다.
     return 0 if moved and moved == restored else 1
+
+
+# 실행 파일로 만든 경우에는 함께 넣은 파일이 임시 폴더(_MEIPASS)에 풀립니다.
+WINDOW_ICON = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "icon.ico"
+
+
+def set_window_icon(window):
+    """윈도우는 exe 아이콘과 창 아이콘이 따로라서, 창에도 지정해야 깃털 모양이 안 나옵니다."""
+    if sys.platform == "win32":
+        try:
+            window.iconbitmap(default=str(WINDOW_ICON))  # 확인 창에도 적용됩니다.
+        except tk.TclError:
+            pass  # 아이콘이 없어도 앱은 동작해야 합니다.
 
 
 def main():
     if "--selftest" in sys.argv:
         sys.exit(selftest())
     window = tk.Tk()
+    set_window_icon(window)
     App(window)
     window.mainloop()
 
