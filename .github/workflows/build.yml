@@ -37,7 +37,7 @@ jobs:
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "selftest timed out" }
           if ($p.ExitCode -ne 0) { throw "selftest failed" }
           mkdir out
-          copy dist/FileTidy.exe out/
+          copy dist/FileTidy.exe out/FileTidy-windows.exe
 
       - name: Build (macOS)
         if: runner.os == 'macOS'
@@ -45,9 +45,25 @@ jobs:
           pyinstaller --windowed --name FileTidy --icon assets/icon.icns app.py
           dist/FileTidy.app/Contents/MacOS/FileTidy --selftest
           mkdir out
-          ditto -c -k --keepParent dist/FileTidy.app out/FileTidy-mac.zip
+          ditto -c -k --keepParent dist/FileTidy.app out/FileTidy-${{ matrix.name }}.zip
 
       - uses: actions/upload-artifact@v4
         with:
           name: FileTidy-${{ matrix.name }}
           path: out/
+
+  # v로 시작하는 태그일 때만, 빌드가 모두 성공하면 Releases에 올립니다.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "FileTidy $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
