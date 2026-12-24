@@ -7,8 +7,8 @@
 A desktop app that moves the files piling up in your Downloads folder or Desktop into folders by type.
 **Nothing moves until you have checked the preview, and you can undo it.**
 
-- File names and contents never leave your computer. No internet, account or fee needed.
-- The current version uses fixed rules, not AI.
+- File names and contents never leave your computer. No account or fee needed.
+- Files are sorted by fixed rules. Optionally, an [AI that runs on your own computer](#sort-more-with-ai-optional) can sort further.
 
 > The app starts in Korean. Press **English** at the top right to switch; folders created from then on get English names.
 
@@ -58,6 +58,21 @@ Optional, and remembered between runs:
 - **Shared names:** suggests a folder when three or more file names start the same; only the ones you check are grouped, and they are remembered. Checking a short and a long name makes two folder levels
 - **Title suggestions:** for meaningless names (`untitled`, `download (3)`) in txt, md, docx and hwpx files, suggests the first line as the name
 
+## Sort more with AI (optional)
+
+> Not in the downloadable app yet; it arrives with the next release.
+
+It reads the meaning of file names and suggests folders such as `School`, `Work`, `Finance`, `Travel`, `Health` and `Career`. The AI runs on your computer: **file names are never sent out, and file contents are not given to the AI.**
+
+1. Install and open [Ollama](https://ollama.com/download) (free).
+2. Choose a folder in the app and press **Sort more with AI**. The first time, it asks to download the `qwen3.5:2b` model (about 2.7GB). This needs the internet.
+3. In the preview, check the rows marked `AI suggestion` and press `☑` to leave any out. Nothing moves until you press tidy, and undo works as usual.
+
+- Change the folder list in the `AI folders` box, separated by commas.
+- Files matched by your words, packs or shared names, installers, music, videos and meaningless names are not sent to the AI.
+- **The AI can be wrong.** On our own test names, 80-95% of its suggestions were right, and it often left a file alone when unsure (about half of the Korean names it had not been tuned on).
+- It needs about 3GB of disk space and spare memory, and can take a few seconds per file on a slow computer.
+
 ## Safety
 
 - Your files are moved, never deleted or overwritten. The one exception is `Delete` in the practice folder, which only removes files there.
@@ -68,6 +83,7 @@ Optional, and remembered between runs:
 
 ## Limits
 
+- The AI feature was tested on Linux, not yet on macOS or Windows.
 - Try it on unimportant files or a copy first.
 - Moving a file can break programs that refer to it by path.
 - Windows has passed automated tests only; nobody has checked its screen by eye.
@@ -77,4 +93,4 @@ Report problems in [Issues](https://github.com/Bonvoyez/file-tidy/issues), hidin
 
 ## For developers
 
-Python 3.9+ with Tk 8.6+, standard library only. Run `python3 app.py`; test with `python3 -m unittest -v`.
+Python 3.9+ with Tk 8.6+, standard library only. Run `python3 app.py`; test with `python3 -m unittest -v`. The AI feature calls Ollama on the same computer (`127.0.0.1:11434`); measure model accuracy with `python3 tools/ai_eval.py`.

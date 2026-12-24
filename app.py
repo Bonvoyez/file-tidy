@@ -5,12 +5,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import webbrowser
 import time
 import tkinter as tk
 from dataclasses import replace
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+import ai
 import i18n
 import options
 import tidy
@@ -29,6 +32,8 @@ class App:
         self.edited = {}       # 미리보기에서 직접 적은 새 이름
         self.rows = {}
         self.result_rows = {}  # 정리 결과의 줄 → 지금 파일 위치
+        self.ai_picks = {}     # 파일 이름 → AI가 고른 폴더
+        self.ai_job = None     # 돌고 있는 AI 작업
         self.settings = tidy.state_dir() / "settings.json"
         self.chosen = options.load(self.settings)
         i18n.set_language(self.chosen.lang)
@@ -90,7 +95,7 @@ class App:
         self.status = tk.StringVar()
         ttk.Label(bottom, textvariable=self.status).pack(side="left")
 
-        ttk.Label(frame, text=tr("파일은 지우지 않고 옮기기만 합니다. 인터넷을 사용하지 않습니다.")).pack(side="bottom", anchor="w")
+        ttk.Label(frame, text=tr("파일은 지우지 않고 옮기기만 합니다. AI도 이 컴퓨터 안에서만 돌아, 파일 이름을 밖으로 보내지 않습니다.")).pack(side="bottom", anchor="w")
 
         self.tabs = ttk.Notebook(frame)
         self.tabs.pack(fill="both", expand=True)
@@ -133,6 +138,7 @@ class App:
         for pack, value in self.packs.items():
             value.set(pack in self.chosen.packs)
         self._list_words()
+        self.ai_folders.set(self._ai_folder_text())
 
     def switch_language(self):
         """화면을 다른 언어로 다시 그립니다. 이미 만든 폴더 이름은 바꾸지 않습니다."""
@@ -148,6 +154,9 @@ class App:
             pass
         folder, self.folder, self.plan = self.folder, None, None
         self.rows, self.result_rows = {}, {}
+        if self.ai_job:
+            self.ai_job["stop"], self.ai_job = True, None
+        self.ai_picks = {}
         self.frame.destroy()
         self._build()
         if folder:
@@ -191,7 +200,98 @@ class App:
         self.groups = ttk.Frame(box)
         self.groups.pack(fill="x", pady=(6, 0))
         self._list_words()
+
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Label(row, text=tr("AI 폴더:")).pack(side="left")
+        self.ai_folders = tk.StringVar(value=self._ai_folder_text())
+        ttk.Entry(row, textvariable=self.ai_folders).pack(side="left", fill="x", expand=True, padx=4)
+        self.ai_button = ttk.Button(row, text=tr("AI로 더 정리"), command=self.ask_ai, state="disabled")
+        self.ai_button.pack(side="left")
         return box
+
+    def _ai_folder_text(self):
+        return ", ".join(self.chosen.ai_folders or ai.DEFAULT_FOLDERS[i18n.lang])
+
+    def ask_ai(self):
+        """AI에게 폴더를 물어 미리보기에만 반영합니다. 돌고 있을 때 누르면 멈춥니다."""
+        if self.ai_job:
+            self.ai_job["stop"] = True
+            return
+        folders = ai.parse_folders(self.ai_folders.get())
+        if not folders:
+            messagebox.showerror(tr("AI를 쓸 수 없습니다"), tr("AI 폴더를 쉼표로 나눠 적어 주세요."))
+            return
+        if not ai.running():
+            if messagebox.askyesno(
+                tr("AI를 쓸 수 없습니다"),
+                tr("AI를 돌리는 무료 프로그램 Ollama가 필요합니다. 설치했다면 먼저 켜 주세요.\n내려받는 페이지를 열까요?"),
+            ):
+                webbrowser.open("https://ollama.com/download")
+            return
+        try:
+            download = not ai.has_model()
+        except ai.AIError as error:
+            messagebox.showerror(tr("AI를 쓸 수 없습니다"), str(error))
+            return
+        if download and not messagebox.askyesno(
+            tr("AI 모델 내려받기"),
+            tr("처음 한 번 AI 모델(%s, 약 %s)을 내려받습니다. 계속할까요?") % (ai.MODEL, ai.MODEL_SIZE),
+        ):
+            return
+        self.chosen.ai_folders = [] if folders == ai.DEFAULT_FOLDERS[i18n.lang] else folders
+        self._save()
+        names = [m.src.name for m in tidy.ai_candidates(self.plan)]
+        job = self.ai_job = {
+            "stop": False, "done": False, "error": "", "status": tr("AI 준비 중…"),
+            "picks": {}, "folder": self.folder,
+        }
+        self.ai_button.configure(text=tr("AI 멈추기"))
+        self.tidy_button.state(["disabled"])
+        # 화면이 멈추지 않게 따로 돌립니다. 이 안에서는 화면을 건드리지 않습니다.
+        threading.Thread(target=self._ai_work, args=(job, names, folders, i18n.lang, download), daemon=True).start()
+        self._ai_poll(job)
+
+    @staticmethod
+    def _ai_work(job, names, folders, lang, download):
+        try:
+            if download:
+                text = tr("AI 모델 내려받는 중 %d%%")
+                ai.pull(lambda percent: job.update(status=text % percent), lambda: job["stop"])
+            for number, name in enumerate(names, 1):
+                if job["stop"]:
+                    break
+                job["status"] = tr("AI가 보는 중 %d/%d") % (number, len(names))
+                folder = ai.choose(name, folders, lang)
+                if folder:
+                    job["picks"][name] = folder
+        except ai.AIError as error:
+            job["error"] = str(error)
+        finally:
+            job["done"] = True
+
+    def _ai_poll(self, job):
+        if job is not self.ai_job:
+            return
+        if job["folder"] != self.folder:
+            job["stop"] = True
+        if not job["done"]:
+            self.status.set(job["status"])
+            self.tidy_button.state(["disabled"])
+            self.window.after(200, self._ai_poll, job)
+            return
+        self.ai_job = None
+        self.ai_button.configure(text=tr("AI로 더 정리"))
+        if job["folder"] != self.folder:
+            if self.plan:
+                self._count()
+                self.ai_button.state(["!disabled"])
+            return
+        self.ai_picks.update(job["picks"])
+        self.show(self.folder, keep=True)
+        self.status.set(tr("AI 제안 %d개. 미리보기에서 확인하세요.") % len(job["picks"]))
+        if job["error"]:
+            messagebox.showerror(tr("AI를 쓸 수 없습니다"), job["error"][:300])
 
     def _list_words(self):
         self.word_list["values"] = ["%s → %s" % tuple(pair) for pair in self.chosen.words]
@@ -269,7 +369,7 @@ class App:
     def _count(self):
         count = len(self.selected_moves())
         self.status.set(tr("옮길 파일 %d개") % count)
-        self.tidy_button.state(["!disabled" if count else "disabled"])
+        self.tidy_button.state(["!disabled" if count and not self.ai_job else "disabled"])
 
     def _selection(self):
         """(지금 보는 표, 고른 줄). 고른 파일이 없으면 안내하고 None."""
@@ -346,7 +446,7 @@ class App:
 
     def show(self, folder, keep=False):
         if not keep:
-            self.excluded, self.kept, self.edited = set(), set(), {}
+            self.excluded, self.kept, self.edited, self.ai_picks = set(), set(), {}, {}
             if Path(folder) != self.folder:
                 self.results.delete(*self.results.get_children())
                 self.result_rows = {}
@@ -367,10 +467,12 @@ class App:
         self.tidy_button.state(["disabled"])
         self.undo_button.state(["disabled"])
         self.undo_all_button.state(["disabled"])
+        self.ai_button.state(["disabled"])
         self.path_text.set(str(self.folder))
         self.status.set("")
         try:
             self.plan = tidy.make_plan(self.folder, self.chosen)
+            tidy.apply_ai(self.plan, self.ai_picks)
             can_undo = tidy.last_run(self.plan.root) is not None
         except PermissionError:
             messagebox.showerror(
@@ -391,6 +493,8 @@ class App:
             for name, reason in self.plan.skipped:
                 self.tree.insert(group, "end", text=name, values=("", "", tr("그대로 둠"), reason))
         self._count()
+        if self.ai_job or tidy.ai_candidates(self.plan):
+            self.ai_button.state(["!disabled"])
         if self.plan.groups:
             ttk.Label(self.groups, text=tr("이름 앞부분이 겹치는 파일 (체크하면 폴더로 묶고 기억합니다)")).pack(anchor="w")
         for name, count, on, outer, outer_on in tidy.group_tree(self.plan.groups):

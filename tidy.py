@@ -45,6 +45,7 @@ class Move:
     title: str = ""      # 제목 제안. 사용자가 고른 파일만 적용합니다.
     group: str = ""      # 겹치는 이름으로 묶였으면 그 폴더
     by_word: bool = False  # 내 단어나 켠 묶음으로 정해졌으면 True
+    by_ai: bool = False    # AI 제안을 적용했으면 True
 
 
 @dataclass
@@ -245,8 +246,8 @@ def _is_cloud_only(path):
 def with_title(move, chosen):
     """제목 제안을 적용한 이동. 폴더도 새 이름 기준으로 다시 정합니다."""
     folder, why = classify(move.title, chosen)
-    if move.group:
-        folder, why = move.group, move.reason
+    if move.group or move.by_ai:
+        folder, why = move.folder, move.reason
     root = move.src.parent
     if _folder_problem(root, root / folder):
         return move
@@ -371,11 +372,35 @@ def make_plan(root, chosen=None):
         by_word = why.startswith(tr("이름에 '%s'").split("%s")[0])
         plan.moves.append(Move(path, root, folder, why, _identity(path), name, title, by_word=by_word))
     _group(plan, chosen)
+    _assign_destinations(plan)
+    return plan
+
+
+def _assign_destinations(plan):
     reserved = set()
     for move in plan.moves:
-        move.dst = free_path(root / move.folder / move.name, reserved)
+        move.dst = free_path(plan.root / move.folder / move.name, reserved)
         reserved.add(_normalize(str(move.dst)))
-    return plan
+
+
+def ai_candidates(plan):
+    """AI에게 물어볼 파일. 직접 정한 기준에 걸린 것, 설치파일·음악·동영상, 뜻 없는 이름은 뺍니다."""
+    return [
+        move for move in plan.moves
+        if not (move.by_word or move.group)
+        and _EXT_TO_FOLDER.get(move.src.suffix.casefold()) not in (INSTALLER_FOLDER, "음악", "동영상")
+        and not titles.is_meaningless(move.src.stem)
+    ]
+
+
+def apply_ai(plan, picks):
+    """picks: {파일 이름: 폴더}. 미리보기의 폴더만 바꾸며 아무것도 옮기지 않습니다."""
+    for move in ai_candidates(plan):
+        folder = picks.get(move.src.name)
+        if folder and folder_name_problem(folder) is None and not _folder_problem(plan.root, plan.root / folder):
+            move.folder, move.by_ai = folder, True
+            move.reason = tr("AI 제안")
+    _assign_destinations(plan)
 
 
 def move_no_overwrite(src, dst):
