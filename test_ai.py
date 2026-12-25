@@ -1,6 +1,10 @@
 import hashlib
 import io
 import json
+import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -134,6 +138,87 @@ class UpdateTest(unittest.TestCase):
     def test_stays_quiet_without_internet(self):
         with mock.patch("urllib.request.urlopen", side_effect=OSError):
             self.assertIsNone(update.newer_version())
+
+
+class SelfUpdateTest(unittest.TestCase):
+    DATA = b"new app bytes" * 1000
+
+    def release(self, **changes):
+        base = dict(version="9.9.9", name="FileSsok-windows.exe", url="https://example.test/a.exe",
+                    size=len(self.DATA), sha256=hashlib.sha256(self.DATA).hexdigest())
+        return update.Release(**{**base, **changes})
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        patcher = mock.patch.dict("os.environ", {"FILE_TIDY_HOME": self.home})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(shutil.rmtree, self.home, True)
+        installable = mock.patch.object(update, "install_target", return_value=Path(self.home) / "FileSsok.exe")
+        installable.start()
+        self.addCleanup(installable.stop)
+
+    def test_picks_the_file_for_this_computer(self):
+        self.assertEqual(update.asset_name("win32"), "FileSsok-windows.exe")
+        self.assertEqual(update.asset_name("darwin", "arm64"), "FileSsok-mac-apple-silicon.zip")
+        self.assertEqual(update.asset_name("darwin", "x86_64"), "FileSsok-mac-intel.zip")
+        self.assertIsNone(update.asset_name("linux"))
+
+    def test_check_reads_the_asset_and_its_hash(self):
+        body = {"tag_name": "v99.0.0", "assets": [
+            {"name": "other.zip", "browser_download_url": "x", "size": 1, "digest": "sha256:AA"},
+            {"name": "FileSsok-windows.exe", "browser_download_url": "https://example.test/a.exe", "size": 5,
+             "digest": "sha256:ABCDEF"},
+        ]}
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(body).encode())), \
+                mock.patch.object(update, "asset_name", return_value="FileSsok-windows.exe"):
+            found = update.check()
+        self.assertEqual((found.version, found.url, found.size, found.sha256),
+                         ("99.0.0", "https://example.test/a.exe", 5, "abcdef"))
+        self.assertTrue(found.can_install)
+
+    def test_cannot_install_without_a_hash(self):
+        self.assertFalse(self.release(sha256="").can_install)  # 확인할 수 없는 파일은 적용하지 않습니다.
+        self.assertFalse(self.release(url="").can_install)
+
+    def test_download_checks_size_and_hash(self):
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(self.DATA)):
+            path = update.download(self.release(), lambda _: None)
+        self.assertEqual(path.read_bytes(), self.DATA)
+        damaged = b"X" + self.DATA[1:]
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(damaged)):
+            with self.assertRaises(update.UpdateError):
+                update.download(self.release(), lambda _: None)
+        self.assertFalse(update.update_dir().exists() and any(update.update_dir().iterdir()))
+
+    def test_download_can_be_cancelled(self):
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(self.DATA)):
+            self.assertIsNone(update.download(self.release(), lambda _: None, lambda: True))
+
+    def test_windows_script_survives_odd_paths(self):
+        script = update.windows_script(r"C:\Users\홍길동\.file-tidy\update\New App.exe", r"C:\100%\내 폴더\FileSsok.exe")
+        self.assertIn('move /y "C:\\Users\\홍길동\\.file-tidy\\update\\New App.exe" "C:\\100%%\\내 폴더\\FileSsok.exe"', script)
+        self.assertIn('start "" "C:\\100%%\\내 폴더\\FileSsok.exe"', script)
+
+    @unittest.skipUnless(sys.platform == "win32", "윈도우 전용")
+    def test_windows_script_waits_for_the_old_app_then_swaps_and_restarts(self):
+        # 실행 중이라 잠긴 파일을 바꾸는 것을 실제로 해 봅니다. 3초 뒤 끝나는 프로그램을 '지금 앱'으로 삼습니다.
+        folder = Path(self.home) / "내 폴더 test"
+        folder.mkdir()
+        target, new, marker = folder / "FileSsok.exe", folder / "new.exe", folder / "started.txt"
+        shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "PING.EXE"), target)
+        shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe"), new)
+        old = subprocess.Popen([str(target), "-n", "4", "127.0.0.1"], stdout=subprocess.DEVNULL)
+        script = folder / "apply.bat"
+        script.write_text(update.windows_script(new, target).replace(
+            'start "" "%s"' % target, 'echo done> "%s"' % marker), encoding="utf-8", newline="")
+        try:
+            subprocess.run(["cmd", "/c", str(script)], timeout=30, check=True, capture_output=True)
+        finally:
+            old.kill()
+        self.assertFalse(new.exists())
+        self.assertEqual(target.stat().st_size, os.path.getsize(os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe")))
+        self.assertTrue(marker.exists())
 
 
 if __name__ == "__main__":

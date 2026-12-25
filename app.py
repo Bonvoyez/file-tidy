@@ -33,6 +33,7 @@ class App:
         i18n.set_language(self.chosen.lang)
         self.folder = None
         self.new_version = None  # GitHub에 더 새 버전이 있으면 그 번호
+        self.release = None      # 그 새 버전을 받을 파일 정보
         self.plan = None
         self.view = "preview"    # preview | results | settings
         self.return_view = "preview"
@@ -65,14 +66,15 @@ class App:
     def _check_updates(self):
         """화면이 멈추지 않게 뒤에서 확인합니다. tkinter는 이 스레드에서만 만집니다."""
         found = []
-        worker = threading.Thread(target=lambda: found.append(update.newer_version()), daemon=True)
+        worker = threading.Thread(target=lambda: found.append(update.check()), daemon=True)
         worker.start()
 
         def wait():
             if worker.is_alive():
                 self.window.after(200, wait)
             elif found and found[0]:
-                self.new_version = found[0]
+                self.release = found[0]
+                self.new_version = self.release.version
                 self._show_update()
 
         wait()
@@ -82,11 +84,73 @@ class App:
         if not self.new_version:
             return
         text = tr("⬆ 새 버전 %s 받기") % self.new_version
-        open_page = lambda: webbrowser.open(update.PAGE_URL)
-        ttk.Button(self.home, text=text, style="On.TButton", command=open_page
+        ttk.Button(self.home, text=text, style="On.TButton", command=self._update_now
                    ).place(relx=1.0, x=-16, y=14, anchor="ne")
-        self.update_button = ttk.Button(self.header, text=text, style="On.TButton", command=open_page)
+        self.update_button = ttk.Button(self.header, text=text, style="On.TButton", command=self._update_now)
         self.update_button.pack(side="right", anchor="n", padx=(0, 8), after=self.header.winfo_children()[0])
+
+    def _update_now(self):
+        """버튼을 누르면 새 버전을 받아 바로 바꿉니다. 이 앱이 스스로 바꿀 수 없으면 내려받기 페이지를 엽니다."""
+        release = self.release
+        if release is None or not release.can_install:
+            webbrowser.open(update.PAGE_URL)
+            return
+        if self.job:
+            messagebox.showinfo(tr("새 버전 받기"), tr("분석이 끝난 뒤에 눌러 주세요."), parent=self.window)
+            return
+        size = "%.0fMB" % (release.size / 1e6)
+        if not messagebox.askyesno(
+            tr("새 버전 받기"),
+            tr("새 버전 %s을(를) 받아 바로 적용할까요?\n받는 크기는 약 %s이고, 끝나면 앱이 잠깐 꺼졌다가 다시 켜집니다.\n아직 옮기지 않은 미리보기는 사라집니다.")
+            % (release.version, size), parent=self.window,
+        ):
+            return
+        job = {"stop": False, "done": False, "error": "", "percent": 0, "path": None}
+
+        def work():
+            try:
+                job["path"] = update.download(release, lambda percent: job.update(percent=percent), lambda: job["stop"])
+            except update.UpdateError as error:
+                job["error"] = str(error)
+            finally:
+                job["done"] = True
+
+        dialog = tk.Toplevel(self.window)
+        dialog.title(tr("새 버전 받기"))
+        dialog.transient(self.window)
+        dialog.resizable(False, False)
+        dialog.protocol("WM_DELETE_WINDOW", lambda: job.update(stop=True))
+        body = ttk.Frame(dialog, padding=20)
+        body.pack()
+        text = tk.StringVar(value=tr("새 버전을 받는 중… %s") % "0%")
+        ttk.Label(body, textvariable=text).pack()
+        bar = ttk.Progressbar(body, length=320, maximum=100)
+        bar.pack(pady=12)
+        ttk.Button(body, text=tr("취소"), command=lambda: job.update(stop=True)).pack()
+        dialog.grab_set()
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll():
+            if not job["done"]:
+                bar.configure(value=job["percent"])
+                text.set(tr("새 버전을 받는 중… %s") % ("%d%%" % job["percent"]))
+                self.window.after(100, poll)
+                return
+            dialog.destroy()
+            if job["stop"] or job["path"] is None and not job["error"]:
+                return
+            try:
+                if job["error"]:
+                    raise update.UpdateError(job["error"])
+                update.apply(job["path"])
+            except update.UpdateError as error:
+                messagebox.showerror(tr("새 버전을 적용하지 못했습니다"),
+                                     tr("대신 내려받기 페이지를 열어 드립니다.") + "\n\n" + str(error)[:300], parent=self.window)
+                webbrowser.open(update.PAGE_URL)
+                return
+            self.window.destroy()  # 이 앱이 꺼지면 따로 시작한 일이 파일을 바꾸고 다시 켭니다.
+
+        poll()
 
     # ── 화면 만들기 ─────────────────────────────────────────
 

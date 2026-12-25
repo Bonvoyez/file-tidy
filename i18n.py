@@ -15,6 +15,13 @@ def tr(text):
 
 EN = {
     "⬆ 새 버전 %s 받기": "⬆ Get version %s",
+    "새 버전 받기": "Get the new version",
+    "분석이 끝난 뒤에 눌러 주세요.": "Please press this after the analysis finishes.",
+    "새 버전 %s을(를) 받아 바로 적용할까요?\n받는 크기는 약 %s이고, 끝나면 앱이 잠깐 꺼졌다가 다시 켜집니다.\n아직 옮기지 않은 미리보기는 사라집니다.":
+        "Download version %s and apply it now?\nThe download is about %s. The app closes briefly and starts again.\nAny preview you haven't applied is lost.",
+    "새 버전을 받는 중… %s": "Downloading the new version… %s",
+    "새 버전을 적용하지 못했습니다": "Couldn't apply the new version",
+    "대신 내려받기 페이지를 열어 드립니다.": "Opening the download page instead.",
     "앱 버전": "App version",
     "AI 모델": "AI model",
     "이 앱에 AI 실행기가 들어 있지 않습니다.": "This app doesn't include the AI runtime.",
