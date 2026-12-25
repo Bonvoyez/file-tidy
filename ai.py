@@ -37,15 +37,15 @@ DEFAULT_FOLDERS = {
     "en": ["School", "Church", "Work", "Career", "Finance", "Travel", "Health", "Club"],
 }
 HINTS = {
-    "학교": "대학 수업, 강의, 과제, 실습 보고서, 시험, 성적표(Transcript), 재학증명서, 학과, 학점, 논문, 장학금",
+    "학교": "대학 수업, 과제, 편입·입학 서류, 교과과정, 학점, 시험, 강의, 성적·재학증명서, 장학금, 실습 보고서, 논문",
     "School": "classes, lectures, homework, lab reports, exams, transcripts, certificates, grades, papers, scholarships",
-    "교회": "예배, 기도, 말씀, 성경, 찬양, 간증, 교구, 순모임, 청년부, 수련회, 새가족, 선교, 목사님",
+    "교회": "예배, 설교, 수련회, 순모임, 기도제목, 청년부, 대학부, 교구, 새가족, 말씀 나눔, 성경, 찬양, 간증, 선교, 목사님",
     "Church": "worship, prayer, sermon, bible, praise, testimony, small group, retreat, mission, pastor",
-    "업무": "회의, 보고서, 기획, 제안서, 회사 일", "Work": "meetings, reports, proposals, company work",
+    "업무": "회의, 보고서, 기획, 제안서, 업무분장, 프로젝트 일정, 회사 일", "Work": "meetings, reports, proposals, company work",
     "금융": "세금, 급여, 은행, 카드, 보험, 영수증", "Finance": "tax, salary, bank, card, insurance, receipts",
     "여행": "항공권, 숙소, 일정, 여권", "Travel": "flights, hotels, itineraries, passports",
     "건강": "병원, 진료, 처방, 검진, 운동", "Health": "hospital, prescriptions, checkups, exercise",
-    "취업": "이력서, 자기소개서, 면접, 채용, 포트폴리오", "Career": "resumes, cover letters, interviews, portfolios",
+    "취업": "이력서, 자기소개서, 면접, 채용, 직무적성검사, 포트폴리오", "Career": "resumes, cover letters, interviews, portfolios",
     "동아리": "동아리, 회원 모집, 회비, 공연, 정기모임", "Club": "club, members, dues, events, recruiting",
 }
 # 같은 파일을 '문서 성격'으로도 나눠 선택지를 만듭니다.
@@ -70,7 +70,8 @@ HINTS.update({
 NAME_EXAMPLES = {
     "ko": [("자료구조론 9주차.pdf", "학교"), ("abc123.pdf", NONE), ("법인카드 정산 품의.xlsx", "업무"), ("우리집 고양이.jpg", NONE),
            ("종합소득세 신고서.pdf", "금융"), ("새 폴더 백업.zip", NONE), ("삿포로 숙소 바우처.pdf", "여행"), ("최종본(2).docx", NONE),
-           ("알고리즘 과제3.pdf", "과제"), ("졸업증명서.pdf", "증명서"), ("장학금 신청서.hwp", "신청서"), ("MT 기획안.hwp", "기획안")],
+           ("알고리즘 과제3.pdf", "과제"), ("졸업증명서.pdf", "증명서"), ("장학금 신청서.hwp", "신청서"), ("MT 기획안.hwp", "기획안"),
+           ("편입학 모집요강.pdf", "학교"), ("셀모임 말씀 나눔.docx", "교회"), ("인적성 기출 정리.txt", "취업")],
     "en": [("biology week 9.pdf", "School"), ("abc123.pdf", NONE), ("staff meeting agenda.docx", "Work"), ("my dog.jpg", NONE),
            ("property tax bill.pdf", "Finance"), ("old backup.zip", NONE), ("Osaka hostel voucher.pdf", "Travel"), ("final(2).docx", NONE),
            ("algorithms homework 3.pdf", "Homework"), ("diploma.pdf", "Certificates"), ("grant application.docx", "Applications"),
@@ -320,11 +321,13 @@ def _examples(rules, lang):
                 continue
             if lang == "en":
                 content = "About %s and %s" % (pair[0], pair[-1])
-                name = "notes.pdf" if start == 0 else "file(1).pdf"
+                name = ("notes.pdf", "file(1).pdf", "summary.pdf")[start // 2]
             elif start == 0:
                 content = "이번 주 %s 안내와 %s 정리" % (pair[0], pair[-1])
-            else:
+            elif start == 2:
                 content = "%s, %s 관련 내용입니다" % (pair[0], pair[-1])
+            else:
+                content = "%s에 대해 %s까지 적은 자료" % (pair[0], pair[-1])
             made.append((_question(name, content, lang), folder))
     return made + [(_question(name, content, lang), NONE) for name, content in NONE_EXAMPLES[lang]]
 

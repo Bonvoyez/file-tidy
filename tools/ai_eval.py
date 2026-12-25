@@ -56,6 +56,71 @@ FRESH = {
 }
 
 
+# 실제 사용자의 다운로드 폴더에 있는 이름들을 본떠 만든 목록(이름은 지어냄). 질문을 고칠 때 이 목록을 봅니다.
+REAL = {
+    "ko": {
+        "학교": ["2025 편입학전형 필답고사 수험생 유의사항.pdf", "2025년 교과과정표.hwp", "컴퓨터공학과 2026학년도 입학생 기준 교과과정.pdf",
+               "입학년도 기준 이수구분별 학점 이수체계.pdf", "일반편입_컴퓨터공학과_홍길동_필수서류.pdf", "한국대학교 편입학원서.pdf",
+               "홍길동-국문-성적증명서-202512.pdf", "홍길동-재학증명서.pdf", "교내 장학금 종류 및 지급기준.pdf",
+               "네트워크 4계층 실습 TCP 연결 확인.pdf", "시스템 요구사항 정의서 실습 워크시트.docx", "홍길동_과제3.pdf",
+               "AIoT 시스템 구조 및 센서 강의자료.pptx", "학점인정서 출력 학적부조회.pdf", "편입학생 학사안내자료(최종).hwp"],
+        "교회": ["2026 대학부 동계수련회 은혜 되새김질.pdf", "교구 리더 면담카드(홍길동).hwp", "새가족 환영회 안내.pdf",
+               "청년부 순모임 나눔 질문.docx", "주일예배 설교 요약.txt"],
+        "취업": ["Resume_HongGilDong.pdf", "홍길동 이력서_2026.docx", "카카오 1차 면접 안내.pdf", "자기소개서 초안.hwp"],
+        None: ["noname.pdf", "395705095noname.pdf", "20260212212015704.pdf", "noname (2).pdf"],
+    },
+}
+
+# 질문을 다 고친 뒤에 확인하는 목록. 이 결과를 보고 질문을 고치지 않습니다. (REAL과 같은 종류, 다른 이름)
+REAL_FRESH = {
+    "ko": {
+        "학교": ["2026 편입학 전형 합격자 등록 안내.pdf", "교과과정 안내서_2025학번.pdf", "학점 이수 현황표.xlsx",
+               "편입학 지원서류 체크리스트.docx", "홍길동 재학증명서_발급본.pdf", "성적표_2학기.pdf", "교내 근로장학생 모집 공고.pdf",
+               "소프트웨어공학 팀프로젝트 요구사항 명세서.docx", "데이터베이스 중간고사 범위.png", "운영체제 실습 제출본.pdf",
+               "전공 선택과목 수강신청 안내.pdf"],
+        "교회": ["청년부 수련회 일정표.pdf", "교구 순장 면담 기록.hwp", "새신자 양육 교재.pdf", "주일 설교 노트 0317.docx",
+               "대학부 기도제목 나눔.txt"],
+        "취업": ["삼성 SW직무적성검사 후기.txt", "Resume_Final_Kim.pdf", "채용 공고 정리.docx", "면접 합격 통보 메일.pdf"],
+        None: ["noname (3).pdf", "새 문서 (3).docx", "스캔_20260102.pdf", "다운로드 (1).pdf"],
+    },
+}
+
+
+# 내용을 읽을 수 있는 파일. 파일 이름이 아무 도움이 안 되는 이름이어도 내용으로 골라야 합니다. (이름, 내용, 정답)
+CONTENT = [
+    ("noname.pdf", "2026학년도 편입학 전형 모집요강. 지원자격, 원서접수 기간, 제출서류 목록, 전형별 반영 비율, 합격자 발표 일정", "학교"),
+    ("문서.pdf", "수험생 유의사항. 시험 시간 입실 완료, 신분증과 수험표 지참, 휴대전화 전원 끄기, 부정행위 처리 기준", "학교"),
+    ("자료.hwp", "2025학년도 입학생 기준 교과과정표. 전공필수 전공선택 이수학점 졸업 요건 1학년 1학기 2학기 개설 과목", "학교"),
+    ("a1.pdf", "재학증명서. 위 사람은 본 대학 컴퓨터공학과에 재학 중임을 증명합니다. 학번 학년 학적 상태", "학교"),
+    ("scan0021.pdf", "TCP 3-way handshake 실습. 패킷 캡처 결과, SYN, ACK 확인, 네트워크 계층별 분석 보고서 제출용", "학교"),
+    ("noname (2).pdf", "대학부 수련회 말씀 요약. 하나님의 은혜, 기도제목, 조별 나눔 질문과 감사 제목", "교회"),
+    ("면담.hwp", "교구 리더 면담카드. 이번 달 순모임 참석 현황, 새가족 심방 내용, 중보기도 제목", "교회"),
+    ("문서(1).pdf", "주일 예배 순서. 찬양, 대표기도, 성경 봉독, 설교 말씀 요약, 헌금 및 광고", "교회"),
+    ("resume.docx", "경력 사항, 프로젝트 경험, 보유 기술, 지원 직무, 자기소개와 입사 후 포부", "취업"),
+    ("안내.pdf", "서류 전형 합격을 축하드립니다. 1차 면접 일정 및 장소 안내, 면접 시 지참 서류", "취업"),
+    ("보고.docx", "3분기 영업 실적 보고. 매출 증감 원인 분석, 거래처별 현황, 다음 분기 계획 및 회의 안건", "업무"),
+    ("내역.pdf", "11월 급여명세서. 기본급 상여금 국민연금 건강보험 소득세 공제 내역 실수령액", "금융"),
+    ("일정.docx", "오사카 3박4일 일정. 항공편 출발 시간, 호텔 체크인, 오사카성 관람, 환전 및 준비물", "여행"),
+    ("xx.pdf", "다음 주 마트 장보기 목록과 간단한 메모입니다", None),
+    ("untitled.txt", "안녕하세요. 테스트입니다. 아무 내용 없음", None),
+]
+
+
+def run_content(server):
+    right = picked = found = 0
+    wrong = []
+    for name, text, answer in CONTENT:
+        got = server.choose(name, ai.DEFAULT_FOLDERS["ko"], "ko", text)
+        picked += got is not None
+        right += got is not None and got == answer
+        found += answer is not None and got == answer
+        if got != answer:
+            wrong.append("%s: %s (정답 %s)" % (name, got, answer))
+    expected = sum(1 for _, _, a in CONTENT if a)
+    print("%-24s 내용 정확도 %3.0f%%  찾은 비율 %3.0f%%" % (ai.MODEL, 100 * right / max(picked, 1), 100 * found / expected))
+    return wrong
+
+
 def run(server, cases=CASES):
     total = picked = right = expected = found = 0
     wrong = []
@@ -82,6 +147,8 @@ if __name__ == "__main__":
     if not ai.has_model():
         ai.download(lambda percent: None)
     with ai.Server() as server:
-        for cases in (CASES, FRESH):
+        for cases in (CASES, FRESH, REAL, REAL_FRESH):
             for line in run(server, cases):
                 print("   ", line)
+        for line in run_content(server):
+            print("   ", line)
