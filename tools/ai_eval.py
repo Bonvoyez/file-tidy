@@ -1,4 +1,4 @@
-"""AI 모델이 파일 이름을 얼마나 잘 나누는지 잽니다. 실행: python3 tools/ai_eval.py 모델이름 [...]
+"""AI 모델이 파일 이름을 얼마나 잘 나누는지 잽니다. 실행: python3 tools/ai_eval.py (llm/ 실행기와 내려받은 모델이 필요합니다)
 
 정확도: AI가 폴더를 고른 것 중 맞은 비율 (틀리게 옮기는 것이 가장 나쁩니다)
 찾은 비율: 폴더가 있어야 하는 파일 중 맞게 고른 비율
@@ -56,7 +56,7 @@ FRESH = {
 }
 
 
-def run(model, cases=CASES):
+def run(server, cases=CASES):
     total = picked = right = expected = found = 0
     wrong = []
     start = time.time()
@@ -65,7 +65,7 @@ def run(model, cases=CASES):
             for name in names:
                 stem, ext = Path(name).stem, Path(name).suffix.lower()
                 skip = ext in SKIPPED or titles.is_meaningless(stem)
-                got = None if skip else ai.choose(name, ai.DEFAULT_FOLDERS[lang], lang, model)
+                got = None if skip else server.choose(name, ai.DEFAULT_FOLDERS[lang], lang)
                 total += 1
                 expected += answer is not None
                 picked += got is not None
@@ -74,12 +74,14 @@ def run(model, cases=CASES):
                 if got != answer:
                     wrong.append("%s: %s (정답 %s)" % (name, got, answer))
     print("%-24s 정확도 %3.0f%%  찾은 비율 %3.0f%%  파일당 %.2f초" % (
-        model, 100 * right / max(picked, 1), 100 * found / expected, (time.time() - start) / total))
+        ai.MODEL, 100 * right / max(picked, 1), 100 * found / expected, (time.time() - start) / total))
     return wrong
 
 
 if __name__ == "__main__":
-    for name in sys.argv[1:] or [ai.MODEL]:
+    if not ai.has_model():
+        ai.download(lambda percent: None)
+    with ai.Server() as server:
         for cases in (CASES, FRESH):
-            for line in run(name, cases):
+            for line in run(server, cases):
                 print("   ", line)

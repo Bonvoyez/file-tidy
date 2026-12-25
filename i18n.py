@@ -119,11 +119,11 @@ EN = {
     "AI 멈추기": "Stop AI",
     "AI를 쓸 수 없습니다": "Can't use AI",
     "AI 폴더를 쉼표로 나눠 적어 주세요.": "List the AI folders, separated by commas.",
-    "AI를 돌리는 무료 프로그램 Ollama가 필요합니다. 설치했다면 먼저 켜 주세요.\n내려받는 페이지를 열까요?": "This needs Ollama, a free program that runs AI. If it's installed, open it first.\nOpen the download page?",
     "AI 모델 내려받기": "Download AI model",
-    "처음 한 번 AI 모델(%s, 약 %s)을 내려받습니다. 계속할까요?": "The AI model (%s, about %s) is downloaded once. Continue?",
     "AI 준비 중…": "Preparing AI…",
     "AI 모델 내려받는 중 %d%%": "Downloading AI model %d%%",
     "AI가 보는 중 %d/%d": "AI is reading %d/%d",
     "AI 제안 %d개. 미리보기에서 확인하세요.": "AI suggestions: %d. Check them in the preview.",
+    "이 앱에 AI 실행기가 들어 있지 않습니다.": "This app doesn't include the AI runtime.",
+    "처음 한 번 AI 모델(약 %s)을 인터넷에서 내려받습니다. 계속할까요?": "The AI model (about %s) is downloaded from the internet once. Continue?",
 }

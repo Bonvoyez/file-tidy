@@ -1,4 +1,4 @@
-import json
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,18 +46,40 @@ class AITest(unittest.TestCase):
             self.assertEqual(plan.moves[0].folder, "문서", folder)
 
     def test_choose_accepts_only_listed_folders(self):
+        server = ai.Server()
         for content, want in (('{"folder": "학업"}', "학업"), ('{"folder": "-"}', None),
                               ('{"folder": "../x"}', None), ("not json", None)):
-            with mock.patch.object(ai, "_json", return_value={"message": {"content": content}}), \
-                    mock.patch.object(ai, "_open") as opened:
-                self.assertEqual(ai.choose("f.pdf", ["학업"]), want, content)
-            body = opened.call_args.args[1]
-            self.assertEqual(body["format"]["properties"]["folder"]["enum"], ["학업", "-"])
+            reply = {"choices": [{"message": {"content": content}}]}
+            with mock.patch.object(server, "_request", return_value=reply) as request:
+                self.assertEqual(server.choose("f.pdf", ["학업"]), want, content)
+            body = request.call_args.args[1]
+            schema = body["response_format"]["json_schema"]["schema"]
+            self.assertEqual(schema["properties"]["folder"]["enum"], ["학업", "-"])
             self.assertEqual(body["messages"][-1]["content"], "f.pdf")
 
-    def test_server_is_always_local(self):
-        self.assertTrue(ai.HOST.startswith("http://127.0.0.1:"))
-        self.assertNotIn("cloud", ai.MODEL)
+    def fake_model(self, data, served):
+        response = mock.MagicMock(status=200)
+        response.__enter__.return_value = response
+        response.read.side_effect = [served, b""]
+        return mock.patch.multiple(ai, MODEL_BYTES=len(data), MODEL_SHA256=hashlib.sha256(data).hexdigest()), \
+            mock.patch("urllib.request.urlopen", return_value=response)
+
+    def test_download_keeps_only_the_expected_file(self):
+        constants, network = self.fake_model(b"model", b"evil!")
+        with constants, network:
+            with self.assertRaises(ai.AIError):
+                ai.download(lambda _: None)
+            self.assertFalse(ai.has_model())
+        constants, network = self.fake_model(b"model", b"model")
+        with constants, network:
+            ai.download(lambda _: None)
+            self.assertTrue(ai.has_model())
+
+    def test_missing_runtime_is_an_error(self):
+        with mock.patch.dict("os.environ", {"FILE_TIDY_LLM": str(self.root)}):
+            self.assertIsNone(ai.runtime_path())
+            with self.assertRaises(ai.AIError):
+                ai.Server().__enter__()
 
     def test_folder_list_is_cleaned(self):
         self.assertEqual(ai.parse_folders(" 학업, ../x, -, 업무,학업, "), ["학업", "업무"])

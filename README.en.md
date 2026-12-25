@@ -62,16 +62,18 @@ Optional, and remembered between runs:
 
 > Not in the downloadable app yet; it arrives with the next release.
 
-It reads the meaning of file names and suggests folders such as `School`, `Work`, `Finance`, `Travel`, `Health` and `Career`. The AI runs on your computer: **file names are never sent out, and file contents are not given to the AI.**
+It reads the meaning of file names and suggests folders such as `School`, `Work`, `Finance`, `Travel`, `Health` and `Career`. There is nothing else to install. The AI runs on your computer: **file names are never sent out, and file contents are not given to the AI.**
 
-1. Install and open [Ollama](https://ollama.com/download) (free).
-2. Choose a folder in the app and press **Sort more with AI**. The first time, it asks to download the `qwen3.5:2b` model (about 2.7GB). This needs the internet.
+1. Choose a folder in the app and press **Sort more with AI**.
+2. The first time, it asks to download the AI model (about 1.3GB). Only this needs the internet.
 3. In the preview, check the rows marked `AI suggestion` and press `☑` to leave any out. Nothing moves until you press tidy, and undo works as usual.
 
 - Change the folder list in the `AI folders` box, separated by commas.
 - Files matched by your words, packs or shared names, installers, music, videos and meaningless names are not sent to the AI.
-- **The AI can be wrong.** On our own test names, 80-95% of its suggestions were right, and it often left a file alone when unsure (about half of the Korean names it had not been tuned on).
-- It needs about 3GB of disk space and spare memory, and can take a few seconds per file on a slow computer.
+- **The AI can be wrong.** On our own test names, 80-95% of its suggestions were right, and it leaves some files alone when unsure.
+- It needs about 1.5GB of disk space and about 2GB of spare memory, and can take a few seconds per file on a slow computer.
+- The model is stored in `.file-tidy/models` in your home folder. If you delete it, it is downloaded again.
+- Uses [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) and [Qwen3.5-2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF) (Apache 2.0).
 
 ## Safety
 
@@ -93,4 +95,4 @@ Report problems in [Issues](https://github.com/Bonvoyez/file-tidy/issues), hidin
 
 ## For developers
 
-Python 3.9+ with Tk 8.6+, standard library only. Run `python3 app.py`; test with `python3 -m unittest -v`. The AI feature calls Ollama on the same computer (`127.0.0.1:11434`); measure model accuracy with `python3 tools/ai_eval.py`.
+Python 3.9+ with Tk 8.6+, standard library only. Run `python3 app.py`; test with `python3 -m unittest -v`. For the AI feature, run `python3 tools/get_llama.py` first; measure model accuracy with `python3 tools/ai_eval.py`.

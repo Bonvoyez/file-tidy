@@ -27,23 +27,36 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m unittest -v
-      - run: python -m pip install "pyinstaller>=6,<7"
+      - run: python -m pip install "pyinstaller>=6,<7" certifi
+
+      # 맥은 소스에서 빌드해 오래 걸리므로 결과를 저장해 둡니다.
+      - uses: actions/cache@v4
+        id: llm
+        with:
+          path: llm
+          key: llm-${{ matrix.name }}-${{ hashFiles('tools/get_llama.py') }}
+      - if: steps.llm.outputs.cache-hit != 'true'
+        run: python tools/get_llama.py
 
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: |
-          pyinstaller --onefile --windowed --name FileTidy --icon assets/icon.ico --add-data "assets/icon.ico:assets" app.py
+          pyinstaller --onefile --windowed --name FileTidy --icon assets/icon.ico --add-data "assets/icon.ico:assets" --add-binary "llm/*.dll:llm" --add-binary "llm/llama-server.exe:llm" --add-data "llm/LICENSE*:llm" app.py
           $p = Start-Process dist/FileTidy.exe -ArgumentList "--selftest" -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "selftest timed out" }
           if ($p.ExitCode -ne 0) { throw "selftest failed" }
+          $p = Start-Process dist/FileTidy.exe -ArgumentList "--selftest-ai" -PassThru
+          if (-not $p.WaitForExit(900000)) { $p.Kill(); throw "AI selftest timed out" }
+          if ($p.ExitCode -ne 0) { Get-Content "$HOME/.file-tidy/models/server.log" -Tail 40; throw "AI selftest failed" }
           mkdir out
           copy dist/FileTidy.exe out/FileTidy-windows.exe
 
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: |
-          pyinstaller --windowed --name FileTidy --icon assets/icon.icns app.py
+          pyinstaller --windowed --name FileTidy --icon assets/icon.icns --add-binary "llm/llama-server:llm" --add-data "llm/LICENSE:llm" app.py
           dist/FileTidy.app/Contents/MacOS/FileTidy --selftest
+          dist/FileTidy.app/Contents/MacOS/FileTidy --selftest-ai || { tail -40 ~/.file-tidy/models/server.log; exit 1; }
           mkdir out
           ditto -c -k --keepParent dist/FileTidy.app out/FileTidy-${{ matrix.name }}.zip
 

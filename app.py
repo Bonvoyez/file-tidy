@@ -6,7 +6,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import webbrowser
 import time
 import tkinter as tk
 from dataclasses import replace
@@ -222,21 +221,13 @@ class App:
         if not folders:
             messagebox.showerror(tr("AI를 쓸 수 없습니다"), tr("AI 폴더를 쉼표로 나눠 적어 주세요."))
             return
-        if not ai.running():
-            if messagebox.askyesno(
-                tr("AI를 쓸 수 없습니다"),
-                tr("AI를 돌리는 무료 프로그램 Ollama가 필요합니다. 설치했다면 먼저 켜 주세요.\n내려받는 페이지를 열까요?"),
-            ):
-                webbrowser.open("https://ollama.com/download")
+        if ai.runtime_path() is None:
+            messagebox.showerror(tr("AI를 쓸 수 없습니다"), tr("이 앱에 AI 실행기가 들어 있지 않습니다."))
             return
-        try:
-            download = not ai.has_model()
-        except ai.AIError as error:
-            messagebox.showerror(tr("AI를 쓸 수 없습니다"), str(error))
-            return
+        download = not ai.has_model()
         if download and not messagebox.askyesno(
             tr("AI 모델 내려받기"),
-            tr("처음 한 번 AI 모델(%s, 약 %s)을 내려받습니다. 계속할까요?") % (ai.MODEL, ai.MODEL_SIZE),
+            tr("처음 한 번 AI 모델(약 %s)을 인터넷에서 내려받습니다. 계속할까요?") % ai.MODEL_SIZE,
         ):
             return
         self.chosen.ai_folders = [] if folders == ai.DEFAULT_FOLDERS[i18n.lang] else folders
@@ -257,14 +248,18 @@ class App:
         try:
             if download:
                 text = tr("AI 모델 내려받는 중 %d%%")
-                ai.pull(lambda percent: job.update(status=text % percent), lambda: job["stop"])
-            for number, name in enumerate(names, 1):
-                if job["stop"]:
-                    break
-                job["status"] = tr("AI가 보는 중 %d/%d") % (number, len(names))
-                folder = ai.choose(name, folders, lang)
-                if folder:
-                    job["picks"][name] = folder
+                ai.download(lambda percent: job.update(status=text % percent), lambda: job["stop"])
+            if job["stop"] or not names:
+                return
+            job["status"] = tr("AI 준비 중…")
+            with ai.Server(lambda: job["stop"]) as server:
+                for number, name in enumerate(names, 1):
+                    if job["stop"]:
+                        break
+                    job["status"] = tr("AI가 보는 중 %d/%d") % (number, len(names))
+                    folder = server.choose(name, folders, lang)
+                    if folder:
+                        job["picks"][name] = folder
         except ai.AIError as error:
             job["error"] = str(error)
         finally:
@@ -657,9 +652,21 @@ def selftest():
         finally:
             shutil.rmtree(folder)
             window.destroy()
+    if getattr(sys, "frozen", False):
+        program = ai.runtime_path()  # 빌드에 AI 실행기가 들어 있고 켜지는지 확인합니다.
+        if program is None or subprocess.run([str(program), "--version"], capture_output=True, timeout=60).returncode:
+            return 1
     if sys.platform == "win32" and not WINDOW_ICON.is_file():
         return 1  # 빌드에서 아이콘 파일이 빠졌습니다.
     return 0 if moved and moved == restored else 1
+
+
+def selftest_ai():
+    """만든 앱에 든 AI가 실제로 답하는지 확인합니다. 모델을 내려받습니다. 성공하면 0."""
+    ai.download(lambda percent: None)
+    with ai.Server() as server:
+        picked = server.choose("오사카 항공권.pdf", ai.DEFAULT_FOLDERS["ko"])
+    return 0 if picked == "여행" else 1
 
 
 # 실행 파일로 만든 경우에는 함께 넣은 파일이 임시 폴더(_MEIPASS)에 풀립니다.
@@ -676,6 +683,8 @@ def set_window_icon(window):
 
 
 def main():
+    if "--selftest-ai" in sys.argv:
+        sys.exit(selftest_ai())
     if "--selftest" in sys.argv:
         sys.exit(selftest())
     window = tk.Tk()
