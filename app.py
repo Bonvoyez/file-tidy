@@ -146,7 +146,7 @@ class App:
         box = ttk.Frame(self.home)
         box.place(relx=0.5, rely=0.47, anchor="center")
         try:
-            self.logo = tk.PhotoImage(master=self.window, file=str(ASSETS / "icon.png")).subsample(5)
+            self.logo = tk.PhotoImage(master=self.window, file=str(ASSETS / "logo.png"))
             ttk.Label(box, image=self.logo).pack()
         except tk.TclError:
             pass  # 그림이 없어도 앱은 동작해야 합니다.

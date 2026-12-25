@@ -41,7 +41,7 @@ jobs:
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: |
-          pyinstaller --onefile --windowed --name FileSsok --add-data "assets/icon.png:assets" --icon assets/icon.ico --add-data "assets/icon.ico:assets" --add-binary "llm/*.dll:llm" --add-binary "llm/llama-server.exe:llm" --add-data "llm/LICENSE*:llm" app.py
+          pyinstaller --onefile --windowed --name FileSsok --add-data "assets/logo.png:assets" --icon assets/icon.ico --add-data "assets/icon.ico:assets" --add-binary "llm/*.dll:llm" --add-binary "llm/llama-server.exe:llm" --add-data "llm/LICENSE*:llm" app.py
           $p = Start-Process dist/FileSsok.exe -ArgumentList "--selftest" -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "selftest timed out" }
           if ($p.ExitCode -ne 0) { throw "selftest failed" }
@@ -54,7 +54,7 @@ jobs:
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: |
-          pyinstaller --windowed --name FileSsok --add-data "assets/icon.png:assets" --icon assets/icon.icns --add-binary "llm/llama-server:llm" --add-data "llm/LICENSE:llm" app.py
+          pyinstaller --windowed --name FileSsok --add-data "assets/logo.png:assets" --icon assets/icon.icns --add-binary "llm/llama-server:llm" --add-data "llm/LICENSE:llm" app.py
           dist/FileSsok.app/Contents/MacOS/FileSsok --selftest
           dist/FileSsok.app/Contents/MacOS/FileSsok --selftest-ai || { tail -40 ~/.file-tidy/models/server.log; exit 1; }
           mkdir out
