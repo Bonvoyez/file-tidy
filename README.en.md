@@ -10,7 +10,7 @@ A desktop app that moves the files piling up in your Downloads folder or Desktop
 - File names and contents never leave your computer. No account or fee needed.
 - Files are sorted by fixed rules. Optionally, an [AI that runs on your own computer](#sort-more-with-ai-optional) can sort further.
 
-> The app starts in Korean. Press **English** at the top right to switch; folders created from then on get English names.
+> The app starts in Korean. Press **English** at the bottom left to switch; folders created from then on get English names.
 
 ## Download
 
@@ -29,15 +29,17 @@ The app has no paid Apple or Microsoft signature, so your computer warns you the
 
 ## How to use
 
-1. Try **Practice folder** first. It holds fake files that you can add, delete and edit; your changes are kept. Rules you choose there don't apply to your real folders.
-2. Pick a folder: **Downloads**, **Desktop** or **Other folder…**.
-3. Check the **Preview** tab.
-4. Press **③ Tidy**.
-5. See the **Results** tab. Press **Undo** to reverse the last run, or **Undo all** to reverse every run in that folder.
+1. Try **Practice folder** on the left first. It holds fake files that you can add, delete and edit; your changes are kept. Settings you choose there don't apply to your real folders.
+2. Pick a folder on the left: **Downloads**, **Desktop** or **Other folder…**.
+3. Check the list, **grouped by the folder** each file will go to.
+4. Press **Tidy** at the bottom right.
+5. Check the results. Under **↩ Undo**, choose `Undo the last tidy` or `Undo all`.
 
-In the preview: click the `Include` cell to leave a file out, click the `New name` cell to keep the original name, use `Rename` to type a name, or `Show in folder`.
+In the list: click a file's or folder's checkbox to leave it out. Double-click or right-click a file to rename it, show where it is, or keep its original name.
 
 ## Sorting rules
+
+Choose these under **⚙ Sorting settings** at the bottom left.
 
 By default files are sorted by type:
 
@@ -66,9 +68,9 @@ It reads the meaning of file names and suggests folders such as `School`, `Work`
 
 1. Choose a folder in the app and press **Sort more with AI**.
 2. The first time, it asks to download the AI model (about 1.3GB). Only this needs the internet.
-3. In the preview, check the rows marked `AI suggestion` and press `☑` to leave any out. Nothing moves until you press tidy, and undo works as usual.
+3. In the preview, check the rows marked `AI suggestion` and uncheck any you want to leave out. Nothing moves until you press tidy, and undo works as usual.
 
-- Change the folder list in the `AI folders` box, separated by commas.
+- Change the folder list in the `AI folders` box under **⚙ Sorting settings**, separated by commas.
 - Files matched by your words, packs or shared names, installers, music, videos and meaningless names are not sent to the AI.
 - **The AI can be wrong.** On our own test names, 80-95% of its suggestions were right, and it leaves some files alone when unsure.
 - It needs about 1.5GB of disk space and about 2GB of spare memory, and can take a few seconds per file on a slow computer.
