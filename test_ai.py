@@ -283,5 +283,35 @@ class RobustnessTest(unittest.TestCase):
         self.assertFalse(alive())
 
 
+@unittest.skipUnless(sys.platform == "win32", "윈도우 전용")
+class WindowsOcrTest(unittest.TestCase):
+    def test_reads_text_in_pictures_and_pdf(self):
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+        except ImportError:
+            self.skipTest("그림을 그릴 Pillow가 없음")
+        import titles
+        font_file = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Fonts", "malgun.ttf")
+        if not os.path.exists(font_file):
+            self.skipTest("맑은 고딕이 없음")
+        with tempfile.TemporaryDirectory() as folder:
+            image = Image.new("RGB", (1400, 400), "white")
+            draw = ImageDraw.Draw(image)
+            draw.text((40, 40), "2026 Spring Semester Syllabus", fill="black", font=ImageFont.truetype(font_file, 64))
+            draw.text((40, 200), "한국어 수업 계획서 과제 안내", fill="black", font=ImageFont.truetype(font_file, 64))
+            png = Path(folder) / "scan.png"
+            image.save(png)
+            pdf = Path(folder) / "scan.pdf"
+            image.save(pdf)
+            for path in (png,):
+                text = titles.text(path)
+                self.assertIn("Syllabus", text)
+                self.assertIn("수업", text)
+            self.assertTrue(titles.readable(pdf))
+            blank = Path(folder) / "blank.png"
+            Image.new("RGB", (400, 300), "white").save(blank)
+            self.assertEqual(titles.text(blank), "")  # 글자가 없는 사진은 읽은 것으로 치지 않습니다.
+
+
 if __name__ == "__main__":
     unittest.main()

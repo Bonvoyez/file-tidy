@@ -280,6 +280,41 @@ class TidyTest(unittest.TestCase):
         path.write_bytes(b"not a hwp file")
         self.assertEqual(titles.text(path), "")
 
+    def test_reads_many_formats(self):
+        import json
+        (self.root / "a.ipynb").write_text(json.dumps({"cells": [
+            {"cell_type": "markdown", "source": ["# 머신러닝 과제\n", "회귀 분석"]},
+            {"cell_type": "code", "source": ["import pandas as pd"]}]}), encoding="utf-8")
+        (self.root / "b.html").write_text(
+            "<html><head><title>수강신청 안내</title><style>p{}</style></head><body><p>2026 &amp; 1학기</p>"
+            "<script>var x=1</script></body></html>", encoding="utf-8")
+        (self.root / "c.rtf").write_bytes(rb"{\rtf1\ansi\ansicpg949{\fonttbl{\f0 Malgun;}}\f0 \'b0\'fa\'c1\'a6\par English \u54620?}")
+        with zipfile.ZipFile(self.root / "d.odt", "w") as archive:
+            archive.writestr("content.xml", '<o:c xmlns:o="o" xmlns:t="t"><t:h>예배 순서</t:h><t:p>찬양</t:p></o:c>')
+        with zipfile.ZipFile(self.root / "e.epub", "w") as archive:
+            archive.writestr("OEBPS/ch1.xhtml", "<html><body><h1>Chapter One</h1></body></html>")
+        (self.root / "f.txt").write_bytes("안녕하세요\n".encode("utf-16"))
+        (self.root / "g.py").write_bytes(("# 과제 풀이\n" + "x = '한글'\n" * 1500).encode("utf-8"))
+        (self.root / "h.js").write_bytes(("var a='" + "한" * 5000 + "';").encode("utf-8"))  # 한글 중간에서 잘림
+        (self.root / "i.txt").write_bytes("한글 문서\n".encode("cp949"))
+        (self.root / "j.txt").write_bytes(b"abc\x00\x01binary")
+        read = lambda name: titles.text(self.root / name)
+        self.assertEqual(read("a.ipynb"), "머신러닝 과제\n회귀 분석\nimport pandas as pd")
+        self.assertEqual(read("b.html"), "수강신청 안내\n2026 & 1학기")
+        self.assertEqual(read("c.rtf"), "과제\nEnglish 한")
+        self.assertEqual(read("d.odt"), "예배 순서\n찬양")
+        self.assertEqual(read("e.epub"), "Chapter One")
+        self.assertEqual(read("f.txt"), "안녕하세요")
+        self.assertTrue(read("g.py").startswith("# 과제 풀이\nx = '한글'"))
+        self.assertTrue(read("h.js").startswith("var a='한한"))
+        self.assertEqual(read("i.txt"), "한글 문서")
+        self.assertEqual(read("j.txt"), "")  # 글자 파일이 아니면 읽지 않습니다.
+
+    def test_old_office_files_with_broken_content_never_raise(self):
+        for name in ("a.doc", "a.xls", "a.ppt", "a.rtf", "a.ipynb", "a.epub", "a.odt"):
+            (self.root / name).write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + os.urandom(2000))
+            self.assertEqual(titles.text(self.root / name) if name != "a.rtf" else "", "")
+
     def test_reads_document_start_only(self):
         self.write("무제.txt", "# 가을 여행\n\n본문")
         with zipfile.ZipFile(self.root / "a.docx", "w") as archive:
