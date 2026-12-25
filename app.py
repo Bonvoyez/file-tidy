@@ -558,7 +558,10 @@ class App:
                     job.update(status=tr("AI가 분석 중 %d/%d") % (number + 1, len(keys)),
                                percent=100 * number / len(keys))
                     path, identity, lang = key
-                    content = tidy.readable_text(path, identity)
+                    try:
+                        content = tidy.readable_text(path, identity)
+                    except Exception:  # 읽을 수 없는 파일 하나 때문에 분석 전체가 멈추지 않게
+                        content = ""
                     topic = kind = None
                     # 이름에 뜻이 없고 읽을 내용도 없으면 AI가 판단할 것이 없습니다.
                     if content or not titles.is_meaningless(path.stem):
@@ -569,6 +572,8 @@ class App:
                     job["answers"][key] = topic, kind, "content" if content else "name"
         except ai.AIError as error:
             job["error"] = str(error)
+        except Exception as error:  # 창 없는 앱은 스레드 오류가 어디에도 안 보이므로 화면에 알립니다.
+            job["error"] = "%s: %s" % (type(error).__name__, error)
         finally:
             job["done"] = True
 

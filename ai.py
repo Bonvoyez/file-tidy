@@ -8,7 +8,6 @@ import atexit
 import hashlib
 import json
 import os
-import re
 import secrets
 import socket
 import ssl
@@ -20,7 +19,6 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from options import folder_name_problem
 from tidy import state_dir
 
 MODEL = "Qwen3.5-2B-Q4_K_M.gguf"
@@ -89,6 +87,44 @@ _LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 class AIError(Exception):
     pass
+
+
+_JOBS = []  # 작업 개체는 이 앱이 끝날 때까지 열어 둬야 합니다.
+
+
+def _die_with_parent(process):
+    """윈도우에서 이 앱이 작업 관리자로 강제 종료돼도 AI 서버가 메모리에 남지 않게 함께 끝냅니다."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("Basic", Basic), ("IoInfo", ctypes.c_uint64 * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+        kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        job = kernel.CreateJobObjectW(None, None)
+        info = Extended()
+        info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if job and kernel.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)) \
+                and kernel.AssignProcessToJobObject(job, int(process._handle)):
+            _JOBS.append(job)
+    except Exception:
+        pass  # 못 묶어도 AI는 돌아가야 합니다. 정상 종료 때는 atexit이 서버를 끕니다.
 
 
 def runtime_path():
@@ -201,6 +237,7 @@ class Server:
                     stdin=subprocess.DEVNULL, stdout=out, stderr=out,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
+                _die_with_parent(self.process)
         except OSError as error:
             raise AIError(str(error))
         self._wait()

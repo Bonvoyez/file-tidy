@@ -1,7 +1,7 @@
 """사용자가 고른 분류 기준. 되돌리기 기록과 같은 곳에 저장합니다."""
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 
 from i18n import LANGUAGES, tr
 

@@ -1,6 +1,5 @@
 """AI가 폴더를 고를 때 볼 문서 앞부분을 읽습니다. 컴퓨터 안에서만 읽습니다."""
 
-import os
 import re
 import subprocess
 import sys
@@ -254,7 +253,6 @@ def text(path, limit=1500):
         return ""
     try:
         lines = _paragraphs(path, path.suffix.lower())
-    except (OSError, ValueError, KeyError, RuntimeError, NotImplementedError, subprocess.TimeoutExpired,
-            zipfile.BadZipFile, zlib.error, ElementTree.ParseError):
+    except Exception:  # 깨진 파일은 얼마든지 있습니다. 못 읽으면 이름만으로 판단하면 되므로 어떤 오류든 빈 글로 둡니다.
         return ""
     return "\n".join(line.strip() for line in lines if line.strip())[:limit]

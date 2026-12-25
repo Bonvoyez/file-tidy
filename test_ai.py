@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 from pathlib import Path
@@ -244,6 +245,42 @@ class SelfUpdateTest(unittest.TestCase):
         self.assertFalse(new.exists())
         self.assertEqual(target.stat().st_size, os.path.getsize(os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe")))
         self.assertTrue(marker.exists())
+
+
+class RobustnessTest(unittest.TestCase):
+    def test_unreadable_documents_never_stop_the_analysis(self):
+        import titles
+        for error in (IndexError("x"), OverflowError("x"), AttributeError("x"), MemoryError()):
+            with mock.patch.object(titles, "_paragraphs", side_effect=error), \
+                    mock.patch.object(titles, "readable", return_value=True):
+                self.assertEqual(titles.text(Path("a.docx")), "")
+
+    @unittest.skipUnless(sys.platform == "win32", "윈도우 전용")
+    def test_ai_server_dies_with_the_app_even_if_the_app_is_killed(self):
+        helper = (
+            "import subprocess, sys, time; sys.path.insert(0, %r); import ai\n"
+            "child = subprocess.Popen(['ping', '-n', '120', '127.0.0.1'], stdout=subprocess.DEVNULL)\n"
+            "ai._die_with_parent(child)\n"
+            "print(child.pid, flush=True); time.sleep(120)\n" % os.path.dirname(os.path.abspath(ai.__file__))
+        )
+        parent = subprocess.Popen([sys.executable, "-c", helper], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(parent.stdout.close)
+        self.addCleanup(parent.kill)
+        child_pid = int(parent.stdout.readline())
+
+        def alive():
+            out = subprocess.run(["tasklist", "/fi", "PID eq %d" % child_pid, "/nh"], capture_output=True, text=True).stdout
+            return str(child_pid) in out
+
+        self.assertTrue(alive())
+        subprocess.run(["taskkill", "/f", "/pid", str(parent.pid)], capture_output=True)  # 작업 관리자로 끝내는 것과 같습니다.
+        for _ in range(50):
+            if not alive():
+                break
+            time.sleep(0.1)
+        if alive():
+            subprocess.run(["taskkill", "/f", "/pid", str(child_pid)], capture_output=True)
+        self.assertFalse(alive())
 
 
 if __name__ == "__main__":
