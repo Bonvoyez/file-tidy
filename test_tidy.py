@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import sys
+import subprocess
 import tempfile
 import unicodedata
 import unittest
@@ -311,9 +312,12 @@ class TidyTest(unittest.TestCase):
         self.assertEqual(read("j.txt"), "")  # 글자 파일이 아니면 읽지 않습니다.
 
     def test_old_office_files_with_broken_content_never_raise(self):
-        for name in ("a.doc", "a.xls", "a.ppt", "a.rtf", "a.ipynb", "a.epub", "a.odt"):
-            (self.root / name).write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + os.urandom(2000))
-            self.assertEqual(titles.text(self.root / name) if name != "a.rtf" else "", "")
+        # 맥은 직접 못 읽은 doc·rtf를 textutil에 맡기는데, 깨진 파일에 무엇을 돌려줄지는 맥 버전마다 달라 막아 둡니다.
+        nothing = subprocess.CompletedProcess([], 0, b"", b"")
+        with mock.patch.object(titles.subprocess, "run", return_value=nothing):
+            for name in ("a.doc", "a.xls", "a.ppt", "a.ipynb", "a.epub", "a.odt"):
+                (self.root / name).write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + os.urandom(2000))
+                self.assertEqual(titles.text(self.root / name), "", name)
 
     def test_reads_document_start_only(self):
         self.write("무제.txt", "# 가을 여행\n\n본문")
