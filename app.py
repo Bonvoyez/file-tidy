@@ -92,12 +92,20 @@ class App:
     def _update_now(self):
         """버튼을 누르면 새 버전을 받아 바로 바꿉니다. 이 앱이 스스로 바꿀 수 없으면 내려받기 페이지를 엽니다."""
         release = self.release
-        if release is None or not release.can_install:
+        if release is None or not release.can_try_install:
             webbrowser.open(update.PAGE_URL)
             return
         if self.job:
             messagebox.showinfo(tr("새 버전 받기"), tr("분석이 끝난 뒤에 눌러 주세요."), parent=self.window)
             return
+        if not release.can_install:
+            try:
+                update.details(release)  # 크기와 해시. 여기서 처음으로 GitHub API를 한 번 씁니다.
+            except update.UpdateError as error:
+                messagebox.showerror(tr("새 버전을 적용하지 못했습니다"),
+                                     tr("대신 내려받기 페이지를 열어 드립니다.") + "\n\n" + str(error)[:300], parent=self.window)
+                webbrowser.open(update.PAGE_URL)
+                return
         size = "%.0fMB" % (release.size / 1e6)
         if not messagebox.askyesno(
             tr("새 버전 받기"),

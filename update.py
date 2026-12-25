@@ -11,6 +11,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,8 +20,9 @@ import ai
 from tidy import state_dir
 
 VERSION = "1.3.3"  # 릴리스 태그(v1.3.3)와 맞춥니다.
-LATEST_URL = "https://api.github.com/repos/Bonvoyez/filessok/releases/latest"
+TAG_URL = "https://api.github.com/repos/Bonvoyez/filessok/releases/tags/%s"
 PAGE_URL = "https://github.com/Bonvoyez/filessok/releases/latest"
+FILE_URL = "https://github.com/Bonvoyez/filessok/releases/download/%s/%s"
 
 
 class UpdateError(Exception):
@@ -32,12 +34,17 @@ class Release:
     version: str
     name: str = ""      # 이 컴퓨터에 맞는 받을 파일 이름. 없으면 바로 적용하지 못합니다.
     url: str = ""
-    size: int = 0
+    size: int = 0       # size와 sha256은 눌렀을 때 details()가 채웁니다.
     sha256: str = ""
 
     @property
+    def can_try_install(self):
+        """이 앱이 스스로 바꿀 수 있는 곳에 있고 받을 파일이 있으면 True. 해시는 아직 모를 수 있습니다."""
+        return bool(self.name and self.url and install_target() is not None)
+
+    @property
     def can_install(self):
-        return bool(self.name and self.url and self.size and self.sha256 and install_target() is not None)
+        return bool(self.can_try_install and self.size and self.sha256)
 
 
 def _numbers(version):
@@ -68,29 +75,50 @@ def install_target():
     return target if os.access(target.parent, os.W_OK) else None
 
 
-def _asset(release, name):
-    for item in release.get("assets", []):
-        if item.get("name") == name:
-            digest = str(item.get("digest") or "")
-            sha256 = digest.split(":", 1)[1].lower() if digest.startswith("sha256:") else ""
-            return item.get("browser_download_url", ""), int(item.get("size") or 0), sha256
-    return "", 0, ""
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _latest_tag():
+    """'releases/latest' 페이지가 가리키는 태그. GitHub API가 아니라 시간당 횟수 제한이 없습니다."""
+    request = urllib.request.Request(PAGE_URL, method="HEAD", headers={"User-Agent": "FileSsok"})
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ai._https_context()))
+    try:
+        opener.open(request, timeout=10)
+    except urllib.error.HTTPError as error:
+        location = error.headers.get("Location", "") if error.code in (301, 302, 303, 307, 308) else ""
+        if "/releases/tag/" in location:
+            return location.rsplit("/releases/tag/", 1)[1].split("?")[0]
+    raise OSError("no latest release")
 
 
 def check():
     """지금보다 새 버전이 있으면 Release, 없거나 확인하지 못하면 None."""
     try:
-        request = urllib.request.Request(LATEST_URL, headers={"User-Agent": "FileSsok"})
-        with urllib.request.urlopen(request, timeout=10, context=ai._https_context()) as response:
-            release = json.load(response)
-        tag = release["tag_name"]
+        tag = _latest_tag()
         if _numbers(tag) <= _numbers(VERSION):
             return None
         name = asset_name() or ""
-        url, size, sha256 = _asset(release, name) if name else ("", 0, "")
-        return Release(tag.lstrip("v"), name, url, size, sha256)
+        return Release(tag.lstrip("v"), name, FILE_URL % (tag, name) if name else "")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None  # 인터넷이 없어도 앱은 평소처럼 동작해야 합니다.
+
+
+def details(release):
+    """받을 파일의 크기와 SHA-256을 GitHub에서 읽어 채웁니다. 읽지 못하면 UpdateError."""
+    try:
+        request = urllib.request.Request(TAG_URL % ("v" + release.version), headers={"User-Agent": "FileSsok"})
+        with urllib.request.urlopen(request, timeout=10, context=ai._https_context()) as response:
+            assets = json.load(response).get("assets", [])
+        item = next(a for a in assets if a.get("name") == release.name)
+        digest = str(item.get("digest") or "")
+        release.size = int(item["size"])
+        release.sha256 = digest.split(":", 1)[1].lower() if digest.startswith("sha256:") else ""
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration) as error:
+        raise UpdateError("cannot read the release details: %s" % error)
+    if not release.size or not release.sha256:
+        raise UpdateError("the release has no checksum")
 
 
 def newer_version():

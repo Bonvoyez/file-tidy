@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -132,12 +133,21 @@ class AITest(unittest.TestCase):
 class UpdateTest(unittest.TestCase):
     def test_reports_only_a_newer_release(self):
         for tag, want in (("v99.0.0", "99.0.0"), ("v" + update.VERSION, None), ("v0.9.0", None), ("nightly", None)):
-            with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps({"tag_name": tag}).encode())):
+            with mock.patch.object(update, "_latest_tag", return_value=tag):
                 self.assertEqual(update.newer_version(), want, tag)
 
     def test_stays_quiet_without_internet(self):
-        with mock.patch("urllib.request.urlopen", side_effect=OSError):
+        with mock.patch.object(update, "_latest_tag", side_effect=OSError):
             self.assertIsNone(update.newer_version())
+
+    def test_latest_tag_is_read_from_the_page_redirect_not_the_api(self):
+        error = urllib.error.HTTPError(update.PAGE_URL, 302, "Found", {"Location": "https://github.com/x/y/releases/tag/v7.8.9"}, None)
+        with mock.patch("urllib.request.OpenerDirector.open", side_effect=error):
+            self.assertEqual(update._latest_tag(), "v7.8.9")
+        error = urllib.error.HTTPError(update.PAGE_URL, 404, "Not Found", {}, None)
+        with mock.patch("urllib.request.OpenerDirector.open", side_effect=error):
+            with self.assertRaises(OSError):
+                update._latest_tag()
 
 
 class SelfUpdateTest(unittest.TestCase):
@@ -164,18 +174,33 @@ class SelfUpdateTest(unittest.TestCase):
         self.assertEqual(update.asset_name("darwin", "x86_64"), "FileSsok-mac-intel.zip")
         self.assertIsNone(update.asset_name("linux"))
 
-    def test_check_reads_the_asset_and_its_hash(self):
-        body = {"tag_name": "v99.0.0", "assets": [
-            {"name": "other.zip", "browser_download_url": "x", "size": 1, "digest": "sha256:AA"},
-            {"name": "FileSsok-windows.exe", "browser_download_url": "https://example.test/a.exe", "size": 5,
-             "digest": "sha256:ABCDEF"},
-        ]}
-        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(body).encode())), \
+    def test_check_needs_no_api_and_details_reads_the_hash_later(self):
+        with mock.patch.object(update, "_latest_tag", return_value="v99.0.0"), \
                 mock.patch.object(update, "asset_name", return_value="FileSsok-windows.exe"):
             found = update.check()
         self.assertEqual((found.version, found.url, found.size, found.sha256),
-                         ("99.0.0", "https://example.test/a.exe", 5, "abcdef"))
+                         ("99.0.0", "https://github.com/Bonvoyez/filessok/releases/download/v99.0.0/FileSsok-windows.exe", 0, ""))
+        self.assertTrue(found.can_try_install)
+        self.assertFalse(found.can_install)  # 해시를 알기 전에는 적용하지 않습니다.
+        body = {"assets": [
+            {"name": "other.zip", "size": 1, "digest": "sha256:AA"},
+            {"name": "FileSsok-windows.exe", "size": 5, "digest": "sha256:ABCDEF"},
+        ]}
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(body).encode())) as opened:
+            update.details(found)
+        self.assertIn("/releases/tags/v99.0.0", opened.call_args[0][0].full_url)
+        self.assertEqual((found.size, found.sha256), (5, "abcdef"))
         self.assertTrue(found.can_install)
+
+    def test_details_fail_when_the_api_refuses(self):
+        found = self.release(size=0, sha256="")
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("rate limit")):
+            with self.assertRaises(update.UpdateError):
+                update.details(found)
+        body = {"assets": [{"name": "FileSsok-windows.exe", "size": 5}]}  # 해시가 없는 릴리스
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(body).encode())):
+            with self.assertRaises(update.UpdateError):
+                update.details(found)
 
     def test_cannot_install_without_a_hash(self):
         self.assertFalse(self.release(sha256="").can_install)  # 확인할 수 없는 파일은 적용하지 않습니다.
