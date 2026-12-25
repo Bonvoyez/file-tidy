@@ -18,6 +18,7 @@ import options
 import sample
 import tidy
 import titles
+from rules import EXTENSION_RULES, NO_AI_FOLDERS
 from sample import SAMPLE_FILES
 
 
@@ -64,6 +65,39 @@ class TidyTest(unittest.TestCase):
         }
         for name, folder in expected.items():
             self.assertEqual(tidy.classify(name)[0], folder, name)
+
+    def test_code_and_other_file_types(self):
+        expected = {
+            "grade_hw10.py": "코드",
+            "hw10_template_ai.ipynb": "코드",
+            "main.cpp": "코드",
+            "data.parquet": "데이터",
+            "logo.psd": "디자인",
+            "NotoSans.ttf": "글꼴",
+            "part.stl": "도면·3D",
+            "Microsoft.Services.Store.winmd": "확인 필요",  # 시스템 파일은 일부러 남겨 둠
+        }
+        for name, folder in expected.items():
+            self.assertEqual(tidy.classify(name)[0], folder, name)
+
+    def test_rule_tables_are_consistent(self):
+        seen = {}
+        for folder, exts in EXTENSION_RULES.items():
+            for ext in exts.split():
+                self.assertEqual(ext, ext.lower(), ext)
+                self.assertNotIn(ext, seen, "%s 가 %s 와 %s 에 모두 있음" % (ext, seen.get(ext), folder))
+                seen[ext] = folder
+            self.assertIn(folder, i18n.EN, "영어 이름이 없음: " + folder)
+        for folder in NO_AI_FOLDERS:
+            self.assertIn(folder, EXTENSION_RULES)
+
+    def test_ai_skips_files_it_cannot_judge(self):
+        for name in ["a.ttf", "b.psd", "c.stl", "d.mp3", "e.exe"]:
+            self.write(name)
+        for name in ["f.py", "g.pdf"]:
+            self.write(name)
+        names = {m.src.name for m in tidy.ai_candidates(tidy.make_plan(self.root))}
+        self.assertEqual(names, {"f.py", "g.pdf"})
 
     def test_undo_removes_only_empty_folders_it_made(self):
         (self.root / "음악").mkdir()  # 원래 있던 빈 폴더

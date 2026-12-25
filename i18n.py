@@ -137,4 +137,5 @@ EN = {
     "사진": "Pictures",
     "문서": "Documents",
     "압축파일": "Archives",
+    "코드": "Code", "데이터": "Data", "디자인": "Design", "글꼴": "Fonts", "도면·3D": "CAD & 3D",
 }

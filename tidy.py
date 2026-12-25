@@ -15,7 +15,7 @@ import macdate
 import titles
 from i18n import tr
 from options import folder_name_problem
-from rules import EXTENSION_RULES, INSTALLER_FOLDER, REVIEW_FOLDER
+from rules import EXTENSION_RULES, INSTALLER_FOLDER, NO_AI_FOLDERS, REVIEW_FOLDER
 
 APP_DIR = Path(__file__).resolve().parent
 
@@ -250,10 +250,10 @@ def _assign_destinations(plan):
 
 
 def ai_candidates(plan):
-    """AI에게 물어볼 파일. 설치파일·음악·동영상은 종류만으로 충분해 묻지 않습니다."""
+    """AI에게 물어볼 파일. 설치파일·음악·동영상·디자인·글꼴·도면은 종류만으로 충분해 묻지 않습니다."""
     return [
         move for move in plan.moves
-        if _EXT_TO_FOLDER.get(move.src.suffix.casefold()) not in (INSTALLER_FOLDER, "음악", "동영상")
+        if _EXT_TO_FOLDER.get(move.src.suffix.casefold()) not in (INSTALLER_FOLDER, "음악", "동영상", *NO_AI_FOLDERS)
     ]
 
 
