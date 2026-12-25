@@ -51,7 +51,7 @@ class App:
         self.edited = {}         # 미리보기에서 직접 적은 새 이름
         self.rows = {}           # 미리보기의 줄 → 옮길 파일
         self.folder_rows = {}    # 미리보기의 폴더 줄 → 그 안의 파일 이름
-        self.closed = set()      # 접어 둔 폴더
+        self.opened = set()      # 펼쳐 둔 폴더. 처음에는 모두 접혀 있습니다.
         self.result_rows = {}    # 정리 결과의 줄 → 지금 파일 위치
         # 작은 화면(1366x768 등)에서는 아래 버튼이 작업 표시줄에 가리지 않게 낮춥니다.
         height = min(720, window.winfo_screenheight() - 110)
@@ -446,7 +446,7 @@ class App:
         i18n.set_language(lang)
         self._save()
         self._forget_result()
-        self.closed = set()
+        self.opened = set()
         self._rebuild()
 
     def set_theme(self, theme):
@@ -632,7 +632,7 @@ class App:
             self._forget_result()
             self.excluded, self.kept, self.edited = set(), set(), {}
             if Path(folder) != self.folder:
-                self.closed, self.folder_rows, self.answers = set(), {}, {}
+                self.opened, self.folder_rows, self.answers = set(), {}, {}
                 self.results.delete(*self.results.get_children())
                 self.result_rows = {}
                 self.summary.set(tr("아직 정리한 것이 없습니다."))
@@ -737,13 +737,13 @@ class App:
         return "  ".join(notes)
 
     def _render(self):
-        """목록을 다시 그립니다. 접은 폴더, 고른 줄, 보던 위치는 유지합니다."""
+        """목록을 다시 그립니다. 펼친 폴더, 고른 줄, 보던 위치는 유지합니다."""
         tree = self.tree
         focused = self.rows[tree.focus()].src.name if tree.focus() in self.rows else None
         for item in self.folder_rows:
             if tree.exists(item):
                 folder = tree.item(item, "tags")[1]
-                (self.closed.discard if tree.item(item, "open") else self.closed.add)(folder)
+                (self.opened.add if tree.item(item, "open") else self.opened.discard)(folder)
         position = tree.yview()[0]
         tree.delete(*tree.get_children())
         self.rows, self.folder_rows = {}, {}
@@ -817,7 +817,7 @@ class App:
             on = len(names - self.excluded)
             state = "on" if on == len(names) else "some" if on else "off"
             parent = tree.insert("", "end", text=" " + tr("%s (%d개)") % (folder, len(names)),
-                                 image=self.boxes[state], open=folder not in self.closed, tags=("folder", folder))
+                                 image=self.boxes[state], open=folder in self.opened, tags=("folder", folder))
             self.folder_rows[parent] = names
             for move, shown in members:
                 name = move.src.name
