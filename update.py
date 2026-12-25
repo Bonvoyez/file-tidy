@@ -5,7 +5,7 @@ import urllib.request
 
 import ai
 
-VERSION = "1.3.0"  # 릴리스 태그(v1.3.0)와 맞춥니다.
+VERSION = "1.3.1"  # 릴리스 태그(v1.3.1)와 맞춥니다.
 LATEST_URL = "https://api.github.com/repos/Bonvoyez/filessok/releases/latest"
 PAGE_URL = "https://github.com/Bonvoyez/filessok/releases/latest"
 
