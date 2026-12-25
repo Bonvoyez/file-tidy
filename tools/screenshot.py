@@ -12,13 +12,13 @@ os.environ["FILE_TIDY_HOME"] = tempfile.mkdtemp()
 from PIL import ImageGrab  # noqa: E402
 
 import app  # noqa: E402
-import tidy  # noqa: E402
+from sample import make_sample  # noqa: E402
 
 out, label = Path(sys.argv[1]), sys.argv[2]
 out.mkdir(exist_ok=True)
 window = tk.Tk()
 app.set_window_icon(window)
-screen = app.App(window)
+screen = app.App(window, auto_ai=False)
 
 
 def shot(name):
@@ -31,9 +31,9 @@ def shot(name):
     ImageGrab.grab().save(out / ("%s-%s.png" % (label, name)))
 
 
-screen.show(app.practice_folder(tidy.state_dir()))
+screen.show(make_sample())
 shot("ko")
-screen.switch_language()
-screen.show(app.practice_folder(tidy.state_dir()))
+screen.set_language("en")
+screen.show(make_sample())
 shot("en")
 window.destroy()

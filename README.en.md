@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/icon.png" width="128" alt="FileTidy icon"></p>
+<p align="center"><img src="assets/icon.png" width="128" alt="FileSsok icon"></p>
 
-# FileTidy
+# FileSsok
 
 [한국어](README.md) | **English**
 
@@ -8,40 +8,40 @@ A desktop app that moves the files piling up in your Downloads folder or Desktop
 **Nothing moves until you have checked the preview, and you can undo it.**
 
 - File names and contents never leave your computer. No account or fee needed.
-- Files are sorted by fixed rules. Optionally, an [AI that runs on your own computer](#sort-more-with-ai-optional) can sort further.
+- An [AI that runs on your own computer](#ai-sorting) picks folders from file names and contents; everything else is sorted by type.
 
-> The app starts in Korean. Press **English** at the bottom left to switch; folders created from then on get English names.
+> The app starts in Korean. Press **English** on the start screen to switch; folders created from then on get English names.
 
 ## Download
 
 | Your computer | File |
 |---|---|
-| Windows | [FileTidy-windows.exe](https://github.com/Bonvoyez/file-tidy/releases/latest/download/FileTidy-windows.exe) |
-| Mac, Apple Silicon (M1 or later) | [FileTidy-mac-apple-silicon.zip](https://github.com/Bonvoyez/file-tidy/releases/latest/download/FileTidy-mac-apple-silicon.zip) |
-| Mac, Intel | [FileTidy-mac-intel.zip](https://github.com/Bonvoyez/file-tidy/releases/latest/download/FileTidy-mac-intel.zip) |
+| Windows | [FileSsok-windows.exe](https://github.com/Bonvoyez/filessok/releases/latest/download/FileSsok-windows.exe) |
+| Mac, Apple Silicon (M1 or later) | [FileSsok-mac-apple-silicon.zip](https://github.com/Bonvoyez/filessok/releases/latest/download/FileSsok-mac-apple-silicon.zip) |
+| Mac, Intel | [FileSsok-mac-intel.zip](https://github.com/Bonvoyez/filessok/releases/latest/download/FileSsok-mac-intel.zip) |
 
 ## First launch
 
 The app has no paid Apple or Microsoft signature, so your computer warns you the first time. Make sure you downloaded it from this repository. All the code is here to read.
 
 - **Windows:** on "Windows protected your PC", choose `More info` > `Run anyway`.
-- **Mac:** unzip, move `FileTidy.app` to Applications and open it. If blocked, press `Done` (not `Move to Trash`), then go to **System Settings > Privacy & Security** and choose `Open Anyway`. Allow folder access when asked.
+- **Mac:** unzip, move `FileSsok.app` to Applications and open it. If blocked, press `Done` (not `Move to Trash`), then go to **System Settings > Privacy & Security** and choose `Open Anyway`. Allow folder access when asked.
 
 ## How to use
 
-1. Try **Practice folder** on the left first. It holds fake files that you can add, delete and edit; your changes are kept. Settings you choose there don't apply to your real folders.
-2. Pick a folder on the left: **Downloads**, **Desktop** or **Other folder…**.
-3. Check the list, **grouped by the folder** each file will go to.
-4. Press **Tidy** at the bottom right.
+1. Try it on a **copy** of an unimportant folder first.
+2. On the start screen use **Choose a folder to tidy** to pick Downloads, Desktop or any other folder. The language is also chosen there.
+3. You first see the folder **as it is now**. Press **Analyze** at the bottom right to see the **After tidying** view, grouped by folder. The left side shows **Now** and the right side **After tidying**, so you can compare them. Click a file on the left to see where it goes.
+4. Happy with it? Press **Apply**. Files move only then.
 5. Check the results. Under **↩ Undo**, choose `Undo the last tidy` or `Undo all`.
 
 In the list: click a file's or folder's checkbox to leave it out. Double-click or right-click a file to rename it, show where it is, or keep its original name.
 
-## Sorting rules
+## Folders
 
-Choose these under **⚙ Sorting settings** at the bottom left.
+Press **Analyze** and the AI reads the files; the resulting folders appear as buttons above the list, all switched on. Switch one off and its files go to their **second choice** (the document kind, such as Certificates or Reports), or **stay where they are** if there is none. Press again to bring it back.
 
-By default files are sorted by type:
+Files the AI does not pick are sorted by type:
 
 | English folder | Korean folder | Files |
 |---|---|---|
@@ -53,25 +53,18 @@ By default files are sorted by type:
 | Installers | 설치파일 | exe, msi, dmg, pkg … |
 | Needs review | 확인 필요 | unknown types |
 
-Optional, and remembered between runs:
-
-- **Word packs:** homework, receipts and contracts, résumés, screenshots
-- **Your own words:** "if the name contains this word, use this folder"
-- **Shared names:** suggests a folder when three or more file names start the same; only the ones you check are grouped, and they are remembered. Checking a short and a long name makes two folder levels
-- **Title suggestions:** for meaningless names (`untitled`, `download (3)`) in txt, md, docx and hwpx files, suggests the first line as the name
-
-## Sort more with AI (optional)
+## AI sorting
 
 > Not in the downloadable app yet; it arrives with the next release.
 
-It reads the meaning of file names and suggests folders such as `School`, `Work`, `Finance`, `Travel`, `Health` and `Career`. There is nothing else to install. The AI runs on your computer: **file names are never sent out, and file contents are not given to the AI.**
+The AI picks a category by **looking at the file's contents first, using the name only as a hint**. It runs on your computer: **file names and contents are never sent out.**
 
-1. Choose a folder in the app and press **Sort more with AI**.
-2. The first time, it asks to download the AI model (about 1.3GB). Only this needs the internet.
-3. In the preview, check the rows marked `AI suggestion` and uncheck any you want to leave out. Nothing moves until you press tidy, and undo works as usual.
+It reads txt, md, csv, hwp, hwpx, docx, pptx, xlsx and zip (the names inside). On macOS it also reads PDF (including scans), doc, rtf and text in images. Pictures without text are judged by name.
 
-- Change the folder list in the `AI folders` box under **⚙ Sorting settings**, separated by commas.
-- Files matched by your words, packs or shared names, installers, music, videos and meaningless names are not sent to the AI.
+1. Choose a folder and press **Analyze**; a progress bar shows. `Cancel` stops it.
+2. The first time, it asks to download the AI model (about 1.3GB). Analyzing files needs no internet. When the app starts it asks GitHub once whether a newer version exists and, if so, shows a button at the top; no file information is sent.
+3. Check the result and uncheck any file you want to leave. Nothing moves until you press **Apply**, and you can undo.
+
 - **The AI can be wrong.** On our own test names, 80-95% of its suggestions were right, and it leaves some files alone when unsure.
 - It needs about 1.5GB of disk space and about 2GB of spare memory, and can take a few seconds per file on a slow computer.
 - The model is stored in `.file-tidy/models` in your home folder. If you delete it, it is downloaded again.
@@ -79,7 +72,7 @@ It reads the meaning of file names and suggests folders such as `School`, `Work`
 
 ## Safety
 
-- Your files are moved, never deleted or overwritten. The one exception is `Delete` in the practice folder, which only removes files there.
+- Your files are moved, never deleted or overwritten.
 - Folders, shortcuts, hidden files and unfinished downloads are left alone.
 - Your home folder, whole drives and code projects (`.git`, `.hg`, `.svn`) are refused.
 - Undo removes only the empty folders the app created.
@@ -93,7 +86,7 @@ It reads the meaning of file names and suggests folders such as `School`, `Work`
 - Windows has passed automated tests only; nobody has checked its screen by eye.
 - The undo history and settings, including file names and paths, are stored in `.file-tidy` in your home folder.
 
-Report problems in [Issues](https://github.com/Bonvoyez/file-tidy/issues), hiding any personal information in file names.
+Report problems in [Issues](https://github.com/Bonvoyez/filessok/issues), hiding any personal information in file names.
 
 ## For developers
 

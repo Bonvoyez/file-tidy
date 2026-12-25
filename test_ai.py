@@ -1,4 +1,6 @@
 import hashlib
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +9,7 @@ from unittest import mock
 import ai
 import options
 import tidy
+import update
 
 
 class AITest(unittest.TestCase):
@@ -23,11 +26,6 @@ class AITest(unittest.TestCase):
         for name in names:
             (self.root / name).write_text(name, "utf-8")
 
-    def test_only_unruled_named_files_are_asked(self):
-        self.make("통계 강의.pdf", "무제.txt", "setup.exe", "영수증.pdf")
-        plan = tidy.make_plan(self.root, options.Options(words=[["영수증", "영수증"]]))
-        self.assertEqual([m.src.name for m in tidy.ai_candidates(plan)], ["통계 강의.pdf"])
-
     def test_ai_changes_preview_only_and_can_be_undone(self):
         self.make("통계 강의.pdf")
         plan = tidy.make_plan(self.root)
@@ -38,9 +36,18 @@ class AITest(unittest.TestCase):
         tidy.undo(self.root)
         self.assertEqual([p.name for p in self.root.iterdir()], ["통계 강의.pdf"])
 
+    def test_two_level_folder_can_be_undone(self):
+        self.make("과제.pdf")
+        plan = tidy.make_plan(self.root)
+        tidy.apply_ai(plan, {"과제.pdf": "학교/과제"})
+        tidy.execute(plan)
+        self.assertTrue((self.root / "학교/과제/과제.pdf").is_file())
+        tidy.undo(self.root)
+        self.assertEqual([p.name for p in self.root.iterdir()], ["과제.pdf"])
+
     def test_ai_cannot_leave_the_folder(self):
         self.make("a note.pdf")
-        for folder in ("..", "../out", "a/b", "/tmp", ""):
+        for folder in ("..", "../out", "a/..", "/tmp", ""):
             plan = tidy.make_plan(self.root)
             tidy.apply_ai(plan, {"a note.pdf": folder})
             self.assertEqual(plan.moves[0].folder, "문서", folder)
@@ -55,7 +62,43 @@ class AITest(unittest.TestCase):
             body = request.call_args.args[1]
             schema = body["response_format"]["json_schema"]["schema"]
             self.assertEqual(schema["properties"]["folder"]["enum"], ["학업", "-"])
-            self.assertEqual(body["messages"][-1]["content"], "f.pdf")
+            self.assertEqual(body["messages"][-1]["content"], "파일 이름: f.pdf")
+
+    def test_content_is_sent_with_the_name(self):
+        server = ai.Server()
+        reply = {"choices": [{"message": {"content": '{"folder": "여행"}'}}]}
+        with mock.patch.object(server, "_request", return_value=reply) as request:
+            self.assertEqual(server.choose("무제.txt", ["여행"], "ko", "제주도 일정"), "여행")
+        self.assertEqual(request.call_args.args[1]["messages"][-1]["content"], "내용:\n제주도 일정\n파일 이름: 무제.txt")
+
+    def test_asks_again_between_two_when_answers_differ(self):
+        server = ai.Server()
+        with mock.patch.object(server, "choose", side_effect=["학교", "교회", "교회"]) as choose:
+            self.assertEqual(server.choose_topic("a.hwp", ["학교", "교회"], "ko", "본문"), "교회")
+        self.assertEqual(choose.call_args.args[1], ["학교", "교회"])
+        for answers, want in ((["학교", "학교"], "학교"), (["학교", None], "학교"), ([None], None)):
+            with mock.patch.object(server, "choose", side_effect=answers):
+                self.assertEqual(server.choose_topic("a.hwp", ["학교", "교회"], "ko", "본문"), want)
+
+    def test_kind_question_offers_only_kinds(self):
+        messages = ai._messages("a.pdf", ai.KINDS["ko"], "ko", "본문")
+        answers = {m["content"] for m in messages if m["role"] == "assistant"}
+        self.assertIn('{"folder": "증명서"}', answers)
+        self.assertNotIn('{"folder": "학교"}', answers)
+
+    def test_folder_name_in_contents_when_ai_is_unsure(self):
+        folders = ["학교", "교회"]
+        self.assertEqual(ai.named_folder("기획안.hwp", folders, "교회 앞마당에서"), "교회")
+        self.assertIsNone(ai.named_folder("기획안.hwp", folders, "학교와 교회"))
+
+    def test_question_puts_contents_before_name(self):
+        question = ai._messages("a.pdf", ["학교"], "ko", "본문")[-1]["content"]
+        self.assertLess(question.index("본문"), question.index("a.pdf"))
+
+    def test_installers_and_media_are_not_asked(self):
+        self.make("a.pdf", "b.exe", "c.mp3", "d.mp4")
+        plan = tidy.make_plan(self.root)
+        self.assertEqual([m.src.name for m in tidy.ai_candidates(plan)], ["a.pdf"])
 
     def fake_model(self, data, served):
         response = mock.MagicMock(status=200)
@@ -81,8 +124,16 @@ class AITest(unittest.TestCase):
             with self.assertRaises(ai.AIError):
                 ai.Server().__enter__()
 
-    def test_folder_list_is_cleaned(self):
-        self.assertEqual(ai.parse_folders(" 학업, ../x, -, 업무,학업, "), ["학업", "업무"])
+
+class UpdateTest(unittest.TestCase):
+    def test_reports_only_a_newer_release(self):
+        for tag, want in (("v99.0.0", "99.0.0"), ("v" + update.VERSION, None), ("v0.9.0", None), ("nightly", None)):
+            with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps({"tag_name": tag}).encode())):
+                self.assertEqual(update.newer_version(), want, tag)
+
+    def test_stays_quiet_without_internet(self):
+        with mock.patch("urllib.request.urlopen", side_effect=OSError):
+            self.assertIsNone(update.newer_version())
 
 
 if __name__ == "__main__":

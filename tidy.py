@@ -1,8 +1,8 @@
 """정리/되돌리기 핵심 기능. 표준 라이브러리만 쓰며 네트워크를 사용하지 않습니다."""
 
+import functools
 import json
 import os
-import re
 import stat
 import subprocess
 import sys
@@ -14,8 +14,8 @@ from pathlib import Path
 import macdate
 import titles
 from i18n import tr
-from options import Options, folder_name_problem
-from rules import EXTENSION_RULES, INSTALLER_FOLDER, PACKS, REVIEW_FOLDER
+from options import folder_name_problem
+from rules import EXTENSION_RULES, INSTALLER_FOLDER, REVIEW_FOLDER
 
 APP_DIR = Path(__file__).resolve().parent
 
@@ -42,9 +42,6 @@ class Move:
     reason: str
     identity: tuple = ()
     name: str = ""       # 옮긴 뒤의 이름 (번호를 붙이기 전)
-    title: str = ""      # 제목 제안. 사용자가 고른 파일만 적용합니다.
-    group: str = ""      # 겹치는 이름으로 묶였으면 그 폴더
-    by_word: bool = False  # 내 단어나 켠 묶음으로 정해졌으면 True
     by_ai: bool = False    # AI 제안을 적용했으면 True
 
 
@@ -53,7 +50,6 @@ class Plan:
     root: Path
     moves: list = field(default_factory=list)
     skipped: list = field(default_factory=list)  # (이름, 이유)
-    groups: list = field(default_factory=list)   # (이름, 파일 수, 체크됨)
 
 
 @dataclass
@@ -65,21 +61,6 @@ class Result:
 def state_dir():
     """되돌리기 기록을 두는 곳."""
     return Path(os.environ.get("FILE_TIDY_HOME") or Path.home() / ".file-tidy")
-
-
-def standard_folder(kind):
-    """'Downloads' 또는 'Desktop'의 실제 위치. 윈도우는 OneDrive 등으로 옮겨졌을 수 있습니다."""
-    if sys.platform == "win32":
-        import winreg
-
-        value = {"Desktop": "Desktop", "Downloads": "{374DE290-123F-4565-9164-39C4925E467B}"}[kind]
-        key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
-                return Path(os.path.expandvars(winreg.QueryValueEx(handle, value)[0]))
-        except OSError:
-            pass
-    return Path.home() / kind
 
 
 def check_root(root):
@@ -103,134 +84,16 @@ def _normalize(name):
     return unicodedata.normalize("NFC", name).casefold()
 
 
-def _has_word(name, word):
-    word = _normalize(word)
-    if word.isascii():
-        return re.search(r"(?<![a-z])" + re.escape(word) + r"(?![a-z])", name) is not None
-    return word in name
-
-
-def classify(filename, chosen=None):
-    """(폴더 이름, 이유). 설치파일 > 직접 추가한 단어 > 켠 묶음 > 확장자 순서입니다."""
-    chosen = chosen or Options()
+def classify(filename):
+    """(폴더 이름, 이유). 확장자로만 정합니다."""
     name = _normalize(filename)
-    stem, ext = os.path.splitext(name)
+    ext = os.path.splitext(name)[1]
     by_extension = _EXT_TO_FOLDER.get(ext)
-    if by_extension != INSTALLER_FOLDER:
-        # 긴 단어가 더 구체적이므로 먼저 봅니다.
-        rules = [(folder, word) for word, folder in sorted(chosen.words, key=lambda pair: -len(pair[0]))]
-        rules += [
-            (tr(folder), word)
-            for pack, folders in PACKS.items() if pack in chosen.packs
-            for folder, words in folders.items()
-            for word in words
-        ]
-        for folder, word in rules:
-            if _has_word(stem, word):
-                return folder, tr("이름에 '%s'") % word
     if by_extension:
         return tr(by_extension), tr("%s 파일") % ext
     if ext:
         return tr(REVIEW_FOLDER), tr("%s는 모르는 종류") % ext
     return tr(REVIEW_FOLDER), tr("확장자가 없음")
-
-
-GENERIC_WORDS = {"img", "dsc", "scan", "copy", "final", "screenshot", "kakaotalk", "최종", "수정", "수정본", "복사본", "사본", "다운로드", "무제", "스크린샷", "화면"}
-
-
-def _phrases(stem):
-    """단어 경계에서 자른 모든 연속 구절. 'a_b_c'면 a, b, c, a_b, b_c, a_b_c."""
-    spans = [m.span() for m in re.finditer(r"[^\s_\-()\[\].,+]+", stem)]
-    found = set()
-    for first, (start, _) in enumerate(spans):
-        for _, end in spans[first:]:
-            phrase = stem[start:end]
-            words = re.split(r"[\s_\-()\[\].,+]+", phrase)
-            meaningful = any(w not in GENERIC_WORDS and not w.isdigit() and len(w) >= 2 for w in words)
-            if meaningful and folder_name_problem(phrase) is None:
-                found.add(phrase)
-    return found
-
-
-def _prefixes(stem):
-    """이름의 앞에서부터 단어 경계까지 자른 것들. 'a_b_c'면 a, a_b, a_b_c."""
-    found = []
-    words = list(re.finditer(r"[^\s_\-()\[\].,+]+", stem))
-    meaningful = False
-    for word in words:
-        text = word.group().casefold()
-        meaningful |= text not in GENERIC_WORDS and not text.isdigit() and len(text) >= 2
-        phrase = stem[words[0].start():word.end()]
-        long_enough = len(phrase) >= (3 if phrase.isascii() else 2)
-        if meaningful and long_enough and folder_name_problem(phrase) is None:
-            found.append(phrase)
-    return found
-
-
-def _group(plan, chosen, minimum=3, limit=6):
-    """이름 앞부분이 겹치는 파일을 찾아 plan.groups에 담고, 체크한 것만 묶습니다.
-
-    아직 체크하지 않은 이름은 파일이 3개 이상일 때 제안합니다. 같은 파일들에 겹치는
-    이름이 여럿이면 가장 긴 것만 제안합니다. 한 번 체크한 이름은 파일이 1개여도
-    적용합니다. 짧은 이름과 긴 이름을 둘 다 체크하면 '짧은 이름/긴 이름'이 됩니다.
-    설치파일과 내 단어·묶음에 해당하는 파일은 빼고 셉니다.
-    """
-    files, spelling = {}, {}
-    for index, move in enumerate(plan.moves):
-        stem, ext = os.path.splitext(unicodedata.normalize("NFC", move.src.name))
-        if move.by_word or _EXT_TO_FOLDER.get(ext.casefold()) == INSTALLER_FOLDER:
-            continue
-        for phrase in _prefixes(stem):
-            key = phrase.casefold()
-            files.setdefault(key, set()).add(index)
-            spelling.setdefault(key, phrase)
-    # 기억한 이름은 처음 체크했을 때의 대소문자를 그대로 씁니다.
-    checked = {name.casefold(): name for name in chosen.grouped}
-    spelling.update({key: name for key, name in checked.items() if key in files})
-
-    longest = {}
-    for key, members in sorted(files.items()):
-        same = frozenset(members)
-        if len(same) >= minimum and len(key) > len(longest.get(same, "")):
-            longest[same] = key
-    offered = sorted(longest.items(), key=lambda item: (-len(item[0]), item[1]))
-    shown = [key for key in checked if key in files]
-    shown += [key for _, key in offered if key not in checked][:max(limit - len(shown), 0)]
-
-    folders = {}
-    for key in shown:
-        if key in checked:
-            for index in files[key]:
-                folders.setdefault(index, []).append(key)
-    for index, keys in folders.items():
-        keys.sort(key=len)
-        outer, inner = keys[0], keys[-1]
-        move = plan.moves[index]
-        folder = spelling[outer] if outer == inner else "%s/%s" % (spelling[outer], spelling[inner])
-        if _folder_problem(plan.root, plan.root / folder):
-            continue
-        move.folder = move.group = folder
-        move.reason = tr("겹치는 이름 '%s'") % spelling[inner]
-    shown.sort(key=lambda key: (-len(files[key]), key))
-    plan.groups = [(spelling[key], len(files[key]), key in checked) for key in shown]
-
-
-def group_tree(groups):
-    """[(이름, 파일 수, 체크됨, 바깥 이름, 바깥 체크됨)]. 바깥 이름 바로 뒤에 그 안의 이름."""
-    def outer_of(name):
-        fits = [g for g in groups if g[0] != name and g[0].casefold() in
-                [p.casefold() for p in _prefixes(name)]]
-        return min(fits, key=lambda g: len(g[0])) if fits else None
-
-    rows = []
-    for name, count, on in groups:
-        if outer_of(name) is None:
-            rows.append((name, count, on, "", False))
-            for inner, number, checked in groups:
-                outer = outer_of(inner)
-                if outer and outer[0] == name:
-                    rows.append((inner, number, checked, name, on))
-    return rows
 
 
 def _is_cloud_only(path):
@@ -243,15 +106,13 @@ def _is_cloud_only(path):
     )
 
 
-def with_title(move, chosen):
-    """제목 제안을 적용한 이동. 폴더도 새 이름 기준으로 다시 정합니다."""
-    folder, why = classify(move.title, chosen)
-    if move.group or move.by_ai:
-        folder, why = move.folder, move.reason
+def with_name(move, name):
+    """직접 적은 새 이름을 적용한 이동. AI가 고른 폴더가 아니면 새 이름의 종류를 따릅니다."""
+    folder, why = (move.folder, move.reason) if move.by_ai else classify(name)
     root = move.src.parent
     if _folder_problem(root, root / folder):
         return move
-    return replace(move, name=move.title, folder=folder, reason=why, dst=free_path(root / folder / move.title))
+    return replace(move, name=name, folder=folder, reason=why, dst=free_path(root / folder / name))
 
 
 def _is_mac_alias(path, info):
@@ -352,26 +213,31 @@ def _level_problem(folder):
     return None
 
 
-def make_plan(root, chosen=None):
+@functools.lru_cache(maxsize=4096)
+def readable_text(path, identity):
+    """AI에게 보여 줄 문서 앞부분. 클라우드에만 있는 파일은 내려받지 않도록 읽지 않습니다."""
+    try:
+        if path.is_symlink() or _is_cloud_only(path):
+            return ""
+    except OSError:
+        return ""
+    return titles.text(path)
+
+
+def make_plan(root):
     """아무것도 바꾸지 않고, 어떤 파일이 어디로 갈지만 계산합니다."""
-    chosen = chosen or Options()
     root = check_root(root)
     plan = Plan(root)
     for name in sorted(os.listdir(root), key=_normalize):
         path = root / name
         reason = skip_reason(path)
         if reason is None:
-            folder, why = classify(name, chosen)
+            folder, why = classify(name)
             reason = _folder_problem(root, root / folder)
         if reason is not None:
             plan.skipped.append((name, reason))
             continue
-        title = ""
-        if chosen.titles and not _is_cloud_only(path):
-            title = titles.suggest(path) or ""
-        by_word = why.startswith(tr("이름에 '%s'").split("%s")[0])
-        plan.moves.append(Move(path, root, folder, why, _identity(path), name, title, by_word=by_word))
-    _group(plan, chosen)
+        plan.moves.append(Move(path, root, folder, why, _identity(path), name))
     _assign_destinations(plan)
     return plan
 
@@ -384,12 +250,10 @@ def _assign_destinations(plan):
 
 
 def ai_candidates(plan):
-    """AI에게 물어볼 파일. 직접 정한 기준에 걸린 것, 설치파일·음악·동영상, 뜻 없는 이름은 뺍니다."""
+    """AI에게 물어볼 파일. 설치파일·음악·동영상은 종류만으로 충분해 묻지 않습니다."""
     return [
         move for move in plan.moves
-        if not (move.by_word or move.group)
-        and _EXT_TO_FOLDER.get(move.src.suffix.casefold()) not in (INSTALLER_FOLDER, "음악", "동영상")
-        and not titles.is_meaningless(move.src.stem)
+        if _EXT_TO_FOLDER.get(move.src.suffix.casefold()) not in (INSTALLER_FOLDER, "음악", "동영상")
     ]
 
 
@@ -397,7 +261,8 @@ def apply_ai(plan, picks):
     """picks: {파일 이름: 폴더}. 미리보기의 폴더만 바꾸며 아무것도 옮기지 않습니다."""
     for move in ai_candidates(plan):
         folder = picks.get(move.src.name)
-        if folder and folder_name_problem(folder) is None and not _folder_problem(plan.root, plan.root / folder):
+        if (folder and all(folder_name_problem(part) is None for part in folder.split("/"))
+                and not _folder_problem(plan.root, plan.root / folder)):
             move.folder, move.by_ai = folder, True
             move.reason = tr("AI 제안")
     _assign_destinations(plan)
