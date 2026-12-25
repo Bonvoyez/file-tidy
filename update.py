@@ -19,7 +19,7 @@ from pathlib import Path
 import ai
 from tidy import state_dir
 
-VERSION = "1.3.5"  # 릴리스 태그(v1.3.5)와 맞춥니다.
+VERSION = "1.3.6"  # 릴리스 태그(v1.3.6)와 맞춥니다.
 TAG_URL = "https://api.github.com/repos/Bonvoyez/filessok/releases/tags/%s"
 PAGE_URL = "https://github.com/Bonvoyez/filessok/releases/latest"
 FILE_URL = "https://github.com/Bonvoyez/filessok/releases/download/%s/%s"
