@@ -121,6 +121,40 @@ def run_content(server):
     return wrong
 
 
+# 영어 파일 이름. 질문을 고칠 때 이 목록을 봅니다. (이름은 모두 지어낸 것)
+EN_REAL = {
+    "en": {
+        "School": ["Transfer Application Checklist.pdf", "2025 Course Catalog.pdf", "Eng102 Problem-Solution Proposal Draft.pdf",
+                   "Homework_03.pdf", "Official Transcript.pdf", "CS Flowchart Assignment.pdf",
+                   "Scholarship Eligibility Requirements.pdf", "Final Reflection Essay.docx"],
+        "Church": ["Youth Group Retreat Schedule.pdf", "Sunday Sermon Notes.docx", "Small Group Prayer Requests.txt"],
+        "Career": ["Resume_John_Kim.pdf", "Interview Invitation Email.pdf", "Cover Letter Draft.docx", "Job Offer Letter.pdf"],
+        "Work": ["Q4 Budget Review.xlsx", "Team Standup Notes.docx"],
+        "Finance": ["Credit Card Statement Nov.pdf", "Property Tax Receipt.pdf"],
+        "Travel": ["Flight Itinerary Seoul.pdf", "Hotel Reservation Confirmation.pdf"],
+        None: ["noname.pdf", "Untitled document (2).docx", "scan_0042.pdf", "IMG_4421.png"],
+    },
+}
+
+# 영어 질문을 다 고친 뒤에 확인하는 목록. 이 결과를 보고 질문을 고치지 않습니다.
+EN_FRESH = {
+    "en": {
+        "School": ["Transfer Admission Requirements 2026.pdf", "Degree Audit Report.pdf", "Syllabus - Data Structures.pdf",
+                   "Midterm Study Guide.docx", "Lab 4 Writeup.pdf", "Enrollment Verification Letter.pdf",
+                   "Course Registration Guide.pdf", "Calculus II Problem Set 5.pdf"],
+        "Church": ["Worship Team Rehearsal Schedule.pdf", "Bible Study Notes Romans 8.docx", "Mission Trip Info Packet.pdf",
+                   "Youth Group Small Group Questions.docx"],
+        "Career": ["Software Engineer Resume v3.pdf", "Phone Screen Prep Notes.txt", "Offer Negotiation Notes.docx",
+                   "LinkedIn Profile Draft.docx"],
+        "Work": ["Quarterly Roadmap Review.pptx", "Client Meeting Agenda.docx", "Handover Document.docx"],
+        "Finance": ["Rent Payment Receipt.pdf", "Bank Statement October.pdf", "W-2 2025.pdf"],
+        "Travel": ["Boarding Pass Tokyo.pdf", "Airbnb Booking Confirmation.pdf"],
+        "Health": ["Dental Insurance Claim.pdf", "Lab Results.pdf"],
+        None: ["document.pdf", "New Text Document (4).txt", "scan_0007.pdf", "photo.png"],
+    },
+}
+
+
 def run(server, cases=CASES):
     total = picked = right = expected = found = 0
     wrong = []
@@ -147,7 +181,7 @@ if __name__ == "__main__":
     if not ai.has_model():
         ai.download(lambda percent: None)
     with ai.Server() as server:
-        for cases in (CASES, FRESH, REAL, REAL_FRESH):
+        for cases in (CASES, FRESH, REAL, REAL_FRESH, EN_REAL, EN_FRESH):
             for line in run(server, cases):
                 print("   ", line)
         for line in run_content(server):
